@@ -397,7 +397,7 @@ pub async fn serve(
         max_context_tokens: 511,
         max_new_tokens: 128,
         model_memory_bytes: state_budget as usize,
-        max_in_flight: 3,
+        max_in_flight: max_connections.min(3).max(2),
     };
     let (engine, proposer, seed_metrics, batch_counters) = if execution == Profile::Target {
         let backend = ScheduledDevice::new(executor.clone(), tokenizer.eos(), StateMode::Device);
@@ -441,7 +441,7 @@ pub async fn serve(
             None,
         )
     };
-    let profile=format!("EXPERIMENTAL-NATIVE-HTTP execution={execution:?} seed_mode={} width={} stream_capacity={} policy={:?} context=511 in_flight=3 body_timeout_ms={body_timeout_ms} max_connections={max_connections} physical_tensor_batching={physical} layer_group={layer_group} recurrent_kernel={} execution_timing={} graph_mode={} operator_profile={} attention_kernel={} expert_kernel={} sampling={} state_budget_bytes={state_budget} production_qualified=false audit_clock={}",if deferred_seed {"deferred"} else {"eager"},options.width,options.capacity,options.policy,if fused_recurrent {"fused"} else {"reference"},if execution_timing {"on"} else {"off"},if compiled_decode {"compiled-decode"} else {"eager"},if operator_profile {"stages"} else {"off"},match attention_kernel {1=>"fused",2=>"batched-reference",_=>"reference"},match expert_kernel {1=>"sorted",2=>"fused",_=>"reference"},if gpu_sampling {"device"} else {"host"},if execution==Profile::Audited {"validated-batches"} else {"disabled"});
+    let profile=format!("EXPERIMENTAL-NATIVE-HTTP execution={execution:?} seed_mode={} width={} stream_capacity={} policy={:?} context=511 in_flight=auto(max_connections) body_timeout_ms={body_timeout_ms} max_connections={max_connections} physical_tensor_batching={physical} layer_group={layer_group} recurrent_kernel={} execution_timing={} graph_mode={} operator_profile={} attention_kernel={} expert_kernel={} sampling={} state_budget_bytes={state_budget} production_qualified=false audit_clock={}",if deferred_seed {"deferred"} else {"eager"},options.width,options.capacity,options.policy,if fused_recurrent {"fused"} else {"reference"},if execution_timing {"on"} else {"off"},if compiled_decode {"compiled-decode"} else {"eager"},if operator_profile {"stages"} else {"off"},match attention_kernel {1=>"fused",2=>"batched-reference",_=>"reference"},match expert_kernel {1=>"sorted",2=>"fused",_=>"reference"},if gpu_sampling {"device"} else {"host"},if execution==Profile::Audited {"validated-batches"} else {"disabled"});
     let engine = Arc::new(engine);
     let codec = Arc::new(Codec::new(tokenizer, executor.identity().into()));
     let server = http::Server::bind(

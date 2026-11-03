@@ -1,10 +1,13 @@
 //! Experimental model-facing control plane. No implicit model or production qualification.
 pub mod choices;
+pub mod atoma_batch;
 pub mod completion_ledger;
 pub mod config;
 pub mod kv;
+pub mod ngram_lookahead;
 pub mod model_ir;
 pub mod scheduler;
+pub mod atoma_serving;
 
 use anyhow::{ensure, Result};
 use std::sync::{
@@ -91,6 +94,8 @@ pub mod native_tokenizer;
 pub mod rapid;
 #[cfg(feature = "native-mlx")]
 pub mod weights;
+#[cfg(feature = "native-mlx")]
+pub mod native_nemotron;
 
 #[cfg(feature = "native-mlx")]
 pub mod native_reference;
