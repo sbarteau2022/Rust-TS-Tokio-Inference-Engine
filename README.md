@@ -587,6 +587,8 @@ tags: [rust, tokio, metal, typescript-7.1, tsrs, flatbuffers]
 ---
 # Rust Server
 
+Nemotron 3.5 Lightning native migration is **design-only** pending the preregistered loader, parity, serving, and cutover gates in [docs/NEMOTRON_H_MIGRATION_DESIGN.md](docs/NEMOTRON_H_MIGRATION_DESIGN.md). The present native executor remains Qwen Combined-specific; do not point ARES's Nemo endpoint at this Rust HTTP server yet.
+
 ## Executive Summary
 
 A TypeScript trace reaches pure integer Metal kernels through Rust, shared buffers and Tokio receipts. The default build now also has an in-process Rust-owned MLX tensor executor with a compiled C++ bridge, typed graphs and completion-owned resource admission; it uses no Python worker or JSON transport. The earlier external model adapter is disabled by default. Full native Qwen generation, tensor batching and AMX/ANE remain unqualified; see [native backend design and framework synthesis](docs/NATIVE_MLX_BACKEND.md).
@@ -715,6 +717,8 @@ The location of each fixed-point shift is part of the contract. Reordering exact
 Known dependency limitation: `block 0.1.6` is flagged future-incompatible by Cargo; current compiler checks pass.
 
 ## Changelog
+
+Unreleased (branch `codex/throughput-dspark-turboquant`) — 2026-11-02 — `native_http.rs`: clamp `max_in_flight` to the Config-gated 2..3 envelope (`max_connections.min(3).max(2)`); the unclamped `min(16).max(1)` rejected every bench launch (`max_connections=8`). Live 8010 probe (mtp/width4/group40/fused-recurrent/eager): 34.27 and 43.36 E2E tok/s warm, decode 49–56 tok/s, TTFT 0.36–1.4 s. Frozen-refs cleared 2026-11-02: 4 Oct-25 files removed to Trash (rapid sidecar + name map + audit + design.md), identity restored to refs 509cc9…. Re-probe http-bench mtp/width4/group40/fused/eager, 1000 tokens/cell, closed (evidence/native-mtp-reprobe-20261102/, untracked): lanes1 35.58, lanes3 36.30 E2E tok/s, single-lane decode 49.99 tok/s, TTFT mean 0.53s single / 1.17s 3-lane, acceptance 1320/1368 = 96.49%, exact-reference PASS, drain clean. Single-lane reproduced brigade 34.27; lanes3 below brigade 43.36, in line with repo width4 lanes3 history (34-37). 90 tok/s not yet met. Width-8 treatment (same flags, `--draft-width 8`, 3×128-token probes): E2E 30.13/51.16/32.42 tok/s, decode 35–70 tok/s, acceptance 269/302 = 89.07% — below the 90% gate, NOT promoted. Baseline width-4 stands.
 
 1.10.0 — 2026-10-22 — Persistent native weights, mixed affine quantization, attention/recurrent/MoE tensor operators and transactional recurrent batching; full model generation remains unqualified.
 
@@ -1515,3 +1519,7 @@ A standalone C++ control is available to isolate native kernel costs from Rust/T
 Current proof result (2026-10-24): standalone C++ MTP reached **52.74 warmed decode tok/s**, accepting **166/172 learned proposals (96.51%)**, with frozen output checks and zero state drain. Current HTTP measured **35.18 single / 34.37 three-stream aggregate E2E tok/s**, **96.49% learned acceptance**, 2,000 frozen closed-loop tokens and bounded overload. These runs do not execute native DSpark/TurboQuant and do not meet the **125 tok/s combined gate**. Width eight lost acceptance (89%); batched-reference attention was slower, so neither is promoted. Full scope and raw evidence: [completion design](docs/THROUGHPUT_COMPLETION.md).
 
 Preservation checkpoint: `codex/throughput-dspark-turboquant` retains this checkout's Rust/native throughput experiments and evidence. The separate C++/DSpark implementation is on `codex/cpp-dspark-kernel-proof`; resume that branch using its worktree-root handoff.md. Neither checkpoint promotes experimental throughput or combined125 tok/s qualification.
+
+## Nemotron-H checkpoint admission
+
+`cargo run --features native-mlx -- native-nemotron-admit ABSOLUTE_CHECKPOINT_DIRECTORY` validates the declared 52-layer hybrid architecture, 4-bit group-64 quantization, required tensor names, and immutable shard manifest. This is checkpoint admission only; it cannot execute inference or serve chat. The native executor and parity gates remain in [the migration design](docs/NEMOTRON_H_MIGRATION_DESIGN.md). Keep the qualified oMLX path live until those gates pass.
