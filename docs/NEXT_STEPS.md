@@ -968,3 +968,7 @@ Next: resolve the compiled multi-token verifier eval/allocator stall under bound
 ## Phase-cost decision — 2026-10-24
 
 [Measured MTP attribution](MTP_PHASE_COSTS.md) puts70.86% of successful transaction envelopes in awaited target verification; those intervals are not GPU timestamps. Reject packed up/gate promotion: like-instrumented reference48.04 versus fused47.62 native decode tok/s, with60.79% extra peak MLX memory. Next obtain valid warmed dispatch attribution, then optimize measured multi-token verification and qualify wider trusted blocks. Require native frozen-output/full-state/pressure/cancellation gates before repeating HTTP1/3-stream and open-arrival qualification. Keep failed captures, no150 tok/s claim, and no production sampling/default change.
+
+## After the runtime-split decision — 2026-11-18
+
+Order adopted by the owner: (1) freeze and run vllm-metal baseline B0; (2) close strict held-out 15/16 without changing expectations; (3) model-agnostic C++ engine N1 with paged varlen attention and block-aligned hybrid snapshots; (4) N1 vs B0; (5) separately preregistered H0 LRU vs H1 Poincaré placement A/B. See [RUNTIME_SPLIT_DESIGN.md](RUNTIME_SPLIT_DESIGN.md) and [VLLM_METAL_BASELINE_PREREGISTRATION.md](VLLM_METAL_BASELINE_PREREGISTRATION.md).

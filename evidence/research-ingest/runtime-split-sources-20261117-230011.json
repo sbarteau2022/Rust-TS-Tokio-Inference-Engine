@@ -1,0 +1,112 @@
+{
+  "started": "2026-11-17T23:00:03-0600",
+  "shard": "/Users/stewartbarteau/Desktop/Ai Research and Preprint Vault/qdrant-edge-research-v1",
+  "archive_version": "ple-edge-source-v1",
+  "sources": [
+    {
+      "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+      "url": "https://arxiv.org/abs/2309.06180",
+      "fetched_from": "https://arxiv.org/pdf/2309.06180",
+      "year": "2023",
+      "evidence_note": "Kwon et al., SOSP 2023. Paged KV blocks, block tables, copy-on-write prefix sharing. Basis of vLLM and vllm-metal paging; cited by RUNTIME_SPLIT_DESIGN.md.",
+      "archive_key": "2023-09__Kwon__2309.06180__PagedAttention-vLLM.pdf",
+      "archive_status": "verified-new",
+      "bytes": 1459631,
+      "sha256": "55b3b324d779a67c59dac2519445e3b07c14e6ff5c656fadb47a3d7b5997469e",
+      "bytes_readback_sha256": "55b3b324d779a67c59dac2519445e3b07c14e6ff5c656fadb47a3d7b5997469e",
+      "bytes_readback_ok": true,
+      "text_chars": 153057,
+      "text_sha256": "490c45cf8e13f722b915779aba8048168c0e2e421681c8bc954f20f79b97b9f3",
+      "text_chunks": 52,
+      "text_readback_sha256": "3e4b398b8d2bcf96023014e9faebd40854efb841f285293591669392f69e548a",
+      "text_readback_ok": true,
+      "bm25": {
+        "query": "PagedAttention KV cache blocks block table memory fragmentation",
+        "rank": 1,
+        "score": 36.883941650390625,
+        "pass": true
+      },
+      "pass": true
+    },
+    {
+      "title": "Defeating Nondeterminism in LLM Inference",
+      "url": "https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/",
+      "fetched_from": "https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/",
+      "year": "2025",
+      "evidence_note": "Horace He / Thinking Machines Lab blog. Batch-invariant kernels (RMSNorm, matmul, attention) as the source of run-to-run determinism. Grounds the deterministic engine mode.",
+      "archive_key": "2025-09__He-ThinkingMachines__defeating-nondeterminism-in-llm-inference.html",
+      "archive_status": "verified-new",
+      "bytes": 156467,
+      "sha256": "cc5c3fa9b0e6c11266533e87b94fcdb902e35cffcfe7f86412bea4665648ceb4",
+      "bytes_readback_sha256": "cc5c3fa9b0e6c11266533e87b94fcdb902e35cffcfe7f86412bea4665648ceb4",
+      "bytes_readback_ok": true,
+      "text_chars": 37961,
+      "text_sha256": "3779e3f3facb3a601bbe11a31712cb8b3bf82c561d3dc70aced300286be8bdc2",
+      "text_chunks": 13,
+      "text_readback_sha256": "b21d3b07b38ff107cea9ea55dcd4a23be07690608ef98212e4e6a8f274f5470c",
+      "text_readback_ok": true,
+      "bm25": {
+        "query": "batch invariance nondeterminism inference kernels",
+        "rank": 1,
+        "score": 32.28315734863281,
+        "pass": true
+      },
+      "pass": true
+    },
+    {
+      "title": "Announcing vllm-metal: Concurrent Serving on Apple Silicon",
+      "url": "https://vllm.ai/blog/2026-09-22-vllm-metal-v0-28-0",
+      "fetched_from": "https://vllm.ai/blog/2026-09-22-vllm-metal-v0-28-0",
+      "year": "2026",
+      "evidence_note": "vLLM project blog. Paged varlen Metal attention over packed queries, align-mode GDN state at block boundaries, benchmarks vs mlx_lm/llama.cpp. Basis of baseline arm B0.",
+      "archive_key": "2026-09__vLLM__announcing-vllm-metal-v0-28-0.html",
+      "archive_status": "verified-new",
+      "bytes": 213947,
+      "sha256": "b7b174627daf2cb6396a0b6697c2fa2cf717ccb84cbed6062cedef8eb02602dd",
+      "bytes_readback_sha256": "b7b174627daf2cb6396a0b6697c2fa2cf717ccb84cbed6062cedef8eb02602dd",
+      "bytes_readback_ok": true,
+      "text_chars": 17614,
+      "text_sha256": "19eaf4c7e4247b1a07dde5bcf1f13fc317fb3649ca709434603d8dac8d5d6719",
+      "text_chunks": 6,
+      "text_readback_sha256": "7694f04c70b3a97c8fac5cb8e9a4f033aa59a852fe1a8e2f6f63b584a78a4d3c",
+      "text_readback_ok": true,
+      "bm25": {
+        "query": "vllm-metal Apple Silicon paged attention Metal kernel",
+        "rank": 1,
+        "score": 45.712486267089844,
+        "pass": true
+      },
+      "pass": true
+    }
+  ],
+  "verified_existing": [
+    {
+      "title": "SGLang: Efficient Execution of Structured Language Model Programs (RadixAttention)",
+      "archive_key": "2023-12__Unknown__2312.07104__RadixAttention-SGLang-2312-07104.pdf",
+      "sha256": "161e0a0123a89cd8a57d68734ae704680b0e577fee41e1e7e1029c37a9d99b57",
+      "sha_matches_record": true,
+      "bm25": {
+        "query": "RadixAttention radix tree KV cache reuse SGLang",
+        "rank": null,
+        "score": null,
+        "pass": false,
+        "top": [
+          [
+            "kv-batching-mechanics__2023-SGLang",
+            40.41604232788086
+          ],
+          [
+            "kv-batching-mechanics__2023-SGLang",
+            37.08157730102539
+          ],
+          [
+            "kv-batching-mechanics__2023-SGLang",
+            35.79298400878906
+          ]
+        ]
+      }
+    }
+  ],
+  "finished": "2026-11-17T23:00:11-0600",
+  "pass": true
+}

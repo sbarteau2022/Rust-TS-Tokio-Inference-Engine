@@ -1523,3 +1523,10 @@ Preservation checkpoint: `codex/throughput-dspark-turboquant` retains this check
 ## Nemotron-H checkpoint admission
 
 `cargo run --features native-mlx -- native-nemotron-admit ABSOLUTE_CHECKPOINT_DIRECTORY` validates the declared 52-layer hybrid architecture, 4-bit group-64 quantization, required tensor names, and immutable shard manifest. This is checkpoint admission only; it cannot execute inference or serve chat. The native executor and parity gates remain in [the migration design](docs/NEMOTRON_H_MIGRATION_DESIGN.md). Keep the qualified oMLX path live until those gates pass.
+
+## v2.0.0 — runtime split and vllm-metal baseline (2026-11-18, PROPOSED)
+
+Repository version 2.0.0 (Cargo `rust-server`, npm `apple-native-rust-server`, git tag `v2.0.0`) marks the start of the Rust-scheduler / C++-engine line. No runtime behavior changed in this version; it adds design, a frozen preregistration, and archived literature.
+
+
+Owner decision 2026-11-17: Rust/tokio owns scheduling; a model-agnostic C++ engine owns execution. Design, interface and gate order: [runtime split design](docs/RUNTIME_SPLIT_DESIGN.md). The external control arm is vllm-metal, preregistered in [B0 baseline preregistration](docs/VLLM_METAL_BASELINE_PREREGISTRATION.md) (owner-approved and frozen 2026-11-17: GPU memory utilization 0.80, max output tokens 4096). Cited literature is archived in Qdrant Edge (`scripts/ingest_runtime_split_sources.py`, receipt under `evidence/research-ingest/`). Nothing here is implemented or measured.
