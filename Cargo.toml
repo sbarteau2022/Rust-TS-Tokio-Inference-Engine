@@ -8,11 +8,15 @@ version = "2.0.0"
 edition = "2021"
 
 [features]
-default = ["native-mlx"]
-native-mlx = ["dep:tokenizers"]
-legacy-python = ["tokio/process", "tokio/io-util"]
+default = ["rt-engine"]
 debug-validation = []
 mtp-phase-timing = []
+# v2/v3 runtime split: C++ rt_* engine (native/rt) + safe Rust wrapper (src/rt/engine.rs).
+rt-engine = []
+# Stores slice 1+: SurrealDB KV tier + Disk FlatBuffers + restart, SQLite receipts (src/rt/store).
+rt-stores = ["rt-engine", "dep:rusqlite"]
+# MLX-backed rt executor (native/rt/rt_mlx_executor.cpp, rt_mlx_model_executor.cpp).
+rt-mlx = ["rt-engine", "dep:tokenizers"]
 
 [dependencies]
 anyhow = "1"
@@ -30,86 +34,24 @@ hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio
 http-body-util = "=0.1.5"
 tokio-stream = { version = "=0.1.19", default-features = false }
 
+rusqlite = { version = "0.37", features = ["bundled"], optional = true }
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
 
 [build-dependencies]
 cc = "1"
 
 [[example]]
-name = "native_discriminators"
-required-features = ["native-mlx"]
+name = "rt_reference_smoke"
+required-features = ["rt-engine"]
 
 [[example]]
-name = "native_suite_reference"
-required-features = ["native-mlx"]
+name = "rt_generate"
+required-features = ["rt-mlx"]
 
 [[example]]
-name = "native_device_reference"
-required-features = ["native-mlx"]
+name = "rt_moe_gates"
+required-features = ["rt-mlx"]
 
 [[example]]
-name = "native_device_pressure"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_speculative_smoke"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_automaton_smoke"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_hidden_smoke"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_mtp_smoke"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_mtp_decode_smoke"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_mtp_bench"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_mtp_automaton_smoke"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_mtp_scheduler_smoke"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_mtp_scheduler_bench"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_text_stream_smoke"
-required-features = ["native-mlx"]
-
-[dev-dependencies]
-hyper = { version = "=1.12.0", default-features = false, features = ["client", "http1"] }
-
-[[example]]
-name = "native_seed_qualification"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_physical_batch"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_group_qualification"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_dspark_inventory"
-required-features = ["native-mlx"]
-
-[[example]]
-name = "native_cpp_plan"
-required-features = ["native-mlx"]
+name = "rt_v3_gates"
+required-features = ["rt-mlx"]

@@ -1,0 +1,7 @@
+{
+  "a": "b0",
+  "b": "m2",
+  "final_logits_bitwise_equal": true,
+  "pass": true,
+  "steps_tokens_and_receipts_equal": true
+}

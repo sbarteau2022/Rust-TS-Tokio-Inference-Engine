@@ -1,0 +1,82 @@
+{
+ "diagnostic": "router flips R1 vs R1-fastGDN",
+ "rows": [
+  {
+   "id": "P1",
+   "len": 5,
+   "router_set_flips": 0,
+   "decisions": 200,
+   "first_flip": null
+  },
+  {
+   "id": "P2",
+   "len": 15,
+   "router_set_flips": 19,
+   "decisions": 600,
+   "first_flip": {
+    "layer": 1,
+    "token": 12
+   }
+  },
+  {
+   "id": "P3",
+   "len": 11,
+   "router_set_flips": 9,
+   "decisions": 440,
+   "first_flip": {
+    "layer": 2,
+    "token": 4
+   }
+  },
+  {
+   "id": "P4",
+   "len": 86,
+   "router_set_flips": 67,
+   "decisions": 3440,
+   "first_flip": {
+    "layer": 3,
+    "token": 29
+   }
+  },
+  {
+   "id": "P5",
+   "len": 200,
+   "router_set_flips": 1129,
+   "decisions": 8000,
+   "first_flip": {
+    "layer": 0,
+    "token": 8
+   }
+  },
+  {
+   "id": "P6",
+   "len": 14,
+   "router_set_flips": 40,
+   "decisions": 560,
+   "first_flip": {
+    "layer": 6,
+    "token": 8
+   }
+  },
+  {
+   "id": "P7",
+   "len": 15,
+   "router_set_flips": 15,
+   "decisions": 600,
+   "first_flip": {
+    "layer": 16,
+    "token": 13
+   }
+  },
+  {
+   "id": "P8",
+   "len": 15,
+   "router_set_flips": 2,
+   "decisions": 600,
+   "first_flip": {
+    "layer": 23,
+    "token": 9
+   }
+  }
+ ]
+}

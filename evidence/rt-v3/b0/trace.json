@@ -1,0 +1,257 @@
+{
+  "final_logits": [
+    {
+      "id": "P1",
+      "logits_sha256": "5c45f82690a4742ef72926daf9745f3cfa02e04d0be2ae0a61724a36522d167d"
+    },
+    {
+      "id": "P5",
+      "logits_sha256": "fe5e18c6ed431cfcb4da21e0f61c2e9f41c328855e481f7642e6137e366455e1"
+    },
+    {
+      "id": "P5x5",
+      "logits_sha256": "f85ba639e0d67213b762421407444d0638c9a63cb8edfbdadcc7fb6b3a2c54c7"
+    }
+  ],
+  "label": "b0",
+  "steps": [
+    {
+      "receipt": "ec0dfe867f7292c66402edc04698d77731458916fd22fda3dcf9f8cd45a74fbd",
+      "tokens": [
+        [
+          11751
+        ],
+        [
+          271
+        ],
+        [
+          271
+        ]
+      ]
+    },
+    {
+      "receipt": "d60c9039f46b3ecb7a146f6b61d29c12b6305bd6972ca1af2b73247662206f9a",
+      "tokens": [
+        [
+          11
+        ],
+        [
+          760
+        ],
+        [
+          49
+        ]
+      ]
+    },
+    {
+      "receipt": "11aae78c1b95ae0757bfafdca0f8a6fbaa0f5f39590263918df3e4f6d134a861",
+      "tokens": [
+        [
+          264
+        ],
+        [
+          12515
+        ],
+        [
+          575
+        ]
+      ]
+    },
+    {
+      "receipt": "55ca2e7ad2721dc10e60930d247ce660cb8e84b541bd0ae5a8eaf519238360e9",
+      "tokens": [
+        [
+          3177
+        ],
+        [
+          7701
+        ],
+        [
+          579
+        ]
+      ]
+    },
+    {
+      "receipt": "1ae45699a624f02f8f9ff717db02589ce35d7baccfb6da83ca62bfb9cb8b8e29",
+      "tokens": [
+        [
+          34756
+        ],
+        [
+          6105
+        ],
+        [
+          14834
+        ]
+      ]
+    },
+    {
+      "receipt": "8e8d4f17f226e0e506f9ac293125010714743d1169b6ece71f398417dcab184e",
+      "tokens": [
+        [
+          364
+        ],
+        [
+          1521
+        ],
+        [
+          1558
+        ]
+      ]
+    },
+    {
+      "receipt": "fbef7002211eb3c627f62d957d89ac1759fd71faa1f54ab098ee7f92ca7434c2",
+      "tokens": [
+        [
+          1141
+        ],
+        [
+          22602
+        ],
+        [
+          6486
+        ]
+      ]
+    },
+    {
+      "receipt": "4b329278eb16f91bdeda7e4d5220a50a654f25c9ce5a9ca8a635d8a1d532e05c",
+      "tokens": [
+        [
+          25438
+        ],
+        [
+          6105
+        ],
+        [
+          1396
+        ]
+      ]
+    },
+    {
+      "receipt": "3b86d4df1ad9ba2aaccc925012a3236010b0aad648c3f63d8adabd1d1cce5579",
+      "tokens": [
+        [
+          57902
+        ],
+        [
+          89661
+        ],
+        [
+          869
+        ]
+      ]
+    },
+    {
+      "receipt": "d9d0645e82fb360a4b8ccb88da03b04123116a1f229f119f713f6176ad6d686c",
+      "tokens": [
+        [
+          1680
+        ],
+        [
+          314
+        ],
+        [
+          264
+        ]
+      ]
+    },
+    {
+      "receipt": "99d5e442f33f3facf7b63e5fef97b18a9354eb7a03adbb06faec3923d4094a65",
+      "tokens": [
+        [
+          430
+        ],
+        [
+          37728
+        ],
+        [
+          3074
+        ]
+      ]
+    },
+    {
+      "receipt": "e60ff3d82d70bd1ebce8af6694d16078276df2545f5400a35cea46e6bf40d981",
+      "tokens": [
+        [
+          279
+        ],
+        [
+          43000
+        ],
+        [
+          6171
+        ]
+      ]
+    },
+    {
+      "receipt": "c166ee4b330d46a7f1c1e193faff9975663ea96f0907f2cff33639eab908ea34",
+      "tokens": [
+        [
+          242476
+        ],
+        [
+          777
+        ],
+        [
+          13
+        ]
+      ]
+    },
+    {
+      "receipt": "b8cbd0d2402de3b11dbf33bb599d00dc5d35267ddf5c18927b09f78f05161e4d",
+      "tokens": [
+        [
+          300
+        ],
+        [
+          1056
+        ],
+        [
+          3095
+        ]
+      ]
+    },
+    {
+      "receipt": "99b6a1375afa25b3cb9fbc7326bdc662ec2d95a656d7694da52b3443ef3937a2",
+      "tokens": [
+        [
+          21262
+        ],
+        [
+          4860
+        ],
+        [
+          279
+        ]
+      ]
+    },
+    {
+      "receipt": "a032d5433d427b74b9087dc0459bc625b545b31d127b2ff3ad4705d274809af2",
+      "tokens": [
+        [
+          11
+        ],
+        [
+          2438
+        ],
+        [
+          6171
+        ]
+      ]
+    },
+    {
+      "receipt": "b12a1371b18f82ef6d9051217fe9906417dd77c56ec6a13c44b4c067b867eafb",
+      "tokens": [
+        [
+          279
+        ],
+        [
+          89661
+        ],
+        [
+          5601
+        ]
+      ]
+    }
+  ]
+}

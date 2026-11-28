@@ -1,0 +1,74 @@
+{
+ "protocol": "P0",
+ "rows": [
+  {
+   "prompt_tokens": 200,
+   "decode_steps": 16,
+   "median_ms": {
+    "gather_kv_ms": 0.402,
+    "read_state_ms": 1.071,
+    "build_ms": 0.766,
+    "eval_ms": 11.824,
+    "writeback_ms": 1.08,
+    "sample_ms": 0.409
+   },
+   "median_total_ms": 15.553,
+   "share": {
+    "gather_kv_ms": 0.026,
+    "read_state_ms": 0.069,
+    "build_ms": 0.049,
+    "eval_ms": 0.76,
+    "writeback_ms": 0.069,
+    "sample_ms": 0.026
+   },
+   "host_bytes_in": 82862080,
+   "host_bytes_out": 66897920
+  },
+  {
+   "prompt_tokens": 1004,
+   "decode_steps": 16,
+   "median_ms": {
+    "gather_kv_ms": 2.026,
+    "read_state_ms": 1.113,
+    "build_ms": 0.845,
+    "eval_ms": 12.618,
+    "writeback_ms": 1.097,
+    "sample_ms": 0.409
+   },
+   "median_total_ms": 18.108,
+   "share": {
+    "gather_kv_ms": 0.112,
+    "read_state_ms": 0.061,
+    "build_ms": 0.047,
+    "eval_ms": 0.697,
+    "writeback_ms": 0.061,
+    "sample_ms": 0.023
+   },
+   "host_bytes_in": 148725760,
+   "host_bytes_out": 66897920
+  },
+  {
+   "prompt_tokens": 4019,
+   "decode_steps": 16,
+   "median_ms": {
+    "gather_kv_ms": 9.291,
+    "read_state_ms": 1.474,
+    "build_ms": 1.075,
+    "eval_ms": 14.686,
+    "writeback_ms": 1.202,
+    "sample_ms": 0.426
+   },
+   "median_total_ms": 28.154,
+   "share": {
+    "gather_kv_ms": 0.33,
+    "read_state_ms": 0.052,
+    "build_ms": 0.038,
+    "eval_ms": 0.522,
+    "writeback_ms": 0.043,
+    "sample_ms": 0.015
+   },
+   "host_bytes_in": 395714560,
+   "host_bytes_out": 66897920
+  }
+ ]
+}

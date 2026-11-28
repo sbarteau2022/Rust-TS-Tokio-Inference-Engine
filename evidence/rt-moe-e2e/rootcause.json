@@ -1,0 +1,71 @@
+{
+ "reference": "R1 (mlx-lm, float32)",
+ "prompts": [
+  {
+   "id": "P1",
+   "len": 5,
+   "r1_internal_nrmse_chunk7_vs_oneshot": 0.0,
+   "top1_same": true,
+   "router_set_flips": 0,
+   "router_decisions": 200,
+   "min_kth_gap": 6.258487701416016e-07,
+   "kth_gaps_below_1e-5": 1,
+   "stored_r1_bitwise_equal": true
+  },
+  {
+   "id": "P2",
+   "len": 15,
+   "r1_internal_nrmse_chunk7_vs_oneshot": 0.0018664030121539601,
+   "top1_same": true,
+   "router_set_flips": 4,
+   "router_decisions": 600,
+   "min_kth_gap": 3.1385570764541626e-07,
+   "kth_gaps_below_1e-5": 10,
+   "stored_r1_bitwise_equal": true
+  },
+  {
+   "id": "P3",
+   "len": 11,
+   "r1_internal_nrmse_chunk7_vs_oneshot": 0.0005510829657671323,
+   "top1_same": true,
+   "router_set_flips": 0,
+   "router_decisions": 440,
+   "min_kth_gap": 5.0086528062820435e-06,
+   "kth_gaps_below_1e-5": 2,
+   "stored_r1_bitwise_equal": true
+  },
+  {
+   "id": "P5",
+   "len": 200,
+   "r1_internal_nrmse_chunk7_vs_oneshot": 0.03644689198894231,
+   "top1_same": true,
+   "router_set_flips": 1157,
+   "router_decisions": 8000,
+   "min_kth_gap": 3.91155481338501e-08,
+   "kth_gaps_below_1e-5": 128,
+   "stored_r1_bitwise_equal": true
+  },
+  {
+   "id": "P7",
+   "len": 15,
+   "r1_internal_nrmse_chunk7_vs_oneshot": 0.0006482450874525654,
+   "top1_same": true,
+   "router_set_flips": 0,
+   "router_decisions": 600,
+   "min_kth_gap": 1.1511147022247314e-06,
+   "kth_gaps_below_1e-5": 12,
+   "stored_r1_bitwise_equal": true
+  },
+  {
+   "id": "P8",
+   "len": 15,
+   "r1_internal_nrmse_chunk7_vs_oneshot": 0.000845407030965779,
+   "top1_same": true,
+   "router_set_flips": 0,
+   "router_decisions": 600,
+   "min_kth_gap": 3.762543201446533e-07,
+   "kth_gaps_below_1e-5": 7,
+   "stored_r1_bitwise_equal": true
+  }
+ ]
+}

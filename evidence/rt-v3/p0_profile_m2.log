@@ -1,0 +1,89 @@
+warning: rust-server@2.0.0: In file included from native/mlx_bridge.cpp:2:
+warning: rust-server@2.0.0: In file included from /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/mlx.h:5:
+warning: rust-server@2.0.0: In file included from /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/array.h:11:
+warning: rust-server@2.0.0: /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/allocator.h:50:36: warning: unused parameter 'ptr' [-Wunused-parameter]
+warning: rust-server@2.0.0:    50 |   virtual Buffer make_buffer(void* ptr, size_t size) {
+warning: rust-server@2.0.0:       |                                    ^
+warning: rust-server@2.0.0: /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/allocator.h:50:48: warning: unused parameter 'size' [-Wunused-parameter]
+warning: rust-server@2.0.0:    50 |   virtual Buffer make_buffer(void* ptr, size_t size) {
+warning: rust-server@2.0.0:       |                                                ^
+warning: rust-server@2.0.0: /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/allocator.h:53:31: warning: unused parameter 'buffer' [-Wunused-parameter]
+warning: rust-server@2.0.0:    53 |   virtual void release(Buffer buffer) {}
+warning: rust-server@2.0.0:       |                               ^
+warning: rust-server@2.0.0: In file included from native/mlx_bridge.cpp:2:
+warning: rust-server@2.0.0: In file included from /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/mlx.h:5:
+warning: rust-server@2.0.0: In file included from /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/array.h:13:
+warning: rust-server@2.0.0: In file included from /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/dtype.h:9:
+warning: rust-server@2.0.0: In file included from /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/types/complex.h:5:
+warning: rust-server@2.0.0: In file included from /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/types/half_types.h:32:
+warning: rust-server@2.0.0: /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/types/bf16.h:29:3: warning: definition of implicit copy assignment operator for '_MLX_BFloat16' is deprecated because it has a user-declared copy constructor [-Wdeprecated-copy]
+warning: rust-server@2.0.0:    29 |   _MLX_BFloat16(_MLX_BFloat16 const&) = default;
+warning: rust-server@2.0.0:       |   ^
+warning: rust-server@2.0.0: /Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/include/mlx/types/bf16.h:38:19: note: in implicit copy assignment operator for 'mlx::core::_MLX_BFloat16' first required here
+warning: rust-server@2.0.0:    38 |     return (*this = _MLX_BFloat16(x));
+warning: rust-server@2.0.0:       |                   ^
+warning: rust-server@2.0.0: 4 warnings generated.
+   Compiling rust-server v2.0.0 (/Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine)
+warning: linker stderr: ld: duplicate -rpath '/Users/stewartbarteau/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine/vendor/mlx/lib' ignored
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `rust-server` (example "rt_v3_gates") generated 1 warning
+    Finished `release` profile [optimized] target(s) in 11.84s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running `target/release/examples/rt_v3_gates profile /Users/stewartbarteau/models/Qwen3.6Cyber`
+RT_PROFILE_BEGIN context=200
+RT_PROFILE seq=700 ctx=0 L=200 gather_kv_ms=0.000 read_state_ms=0.072 build_ms=1.969 eval_ms=2426.597 writeback_ms=30.382 sample_ms=0.473 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=200 L=1 gather_kv_ms=0.014 read_state_ms=0.013 build_ms=0.793 eval_ms=219.851 writeback_ms=1.569 sample_ms=0.420 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=201 L=1 gather_kv_ms=0.015 read_state_ms=0.015 build_ms=0.852 eval_ms=12.948 writeback_ms=1.563 sample_ms=0.366 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=202 L=1 gather_kv_ms=0.015 read_state_ms=0.015 build_ms=0.888 eval_ms=12.376 writeback_ms=1.403 sample_ms=0.335 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=203 L=1 gather_kv_ms=0.014 read_state_ms=0.014 build_ms=0.923 eval_ms=11.878 writeback_ms=1.434 sample_ms=0.325 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=204 L=1 gather_kv_ms=0.015 read_state_ms=0.014 build_ms=0.871 eval_ms=12.330 writeback_ms=1.386 sample_ms=0.325 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=205 L=1 gather_kv_ms=0.014 read_state_ms=0.014 build_ms=0.871 eval_ms=12.361 writeback_ms=1.373 sample_ms=0.327 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=206 L=1 gather_kv_ms=0.014 read_state_ms=0.015 build_ms=0.838 eval_ms=12.350 writeback_ms=1.474 sample_ms=0.327 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=207 L=1 gather_kv_ms=0.013 read_state_ms=0.015 build_ms=0.830 eval_ms=12.268 writeback_ms=1.404 sample_ms=0.267 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=208 L=1 gather_kv_ms=0.013 read_state_ms=0.018 build_ms=0.855 eval_ms=11.850 writeback_ms=1.380 sample_ms=0.330 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=209 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.809 eval_ms=12.572 writeback_ms=1.421 sample_ms=0.345 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=210 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.822 eval_ms=12.433 writeback_ms=1.388 sample_ms=0.335 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=211 L=1 gather_kv_ms=0.014 read_state_ms=0.014 build_ms=0.823 eval_ms=12.348 writeback_ms=1.608 sample_ms=0.330 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=212 L=1 gather_kv_ms=0.014 read_state_ms=0.015 build_ms=0.814 eval_ms=12.428 writeback_ms=1.406 sample_ms=0.344 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=213 L=1 gather_kv_ms=0.013 read_state_ms=0.013 build_ms=0.842 eval_ms=11.876 writeback_ms=1.465 sample_ms=0.320 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=214 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.774 eval_ms=12.117 writeback_ms=1.378 sample_ms=0.323 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=700 ctx=215 L=1 gather_kv_ms=0.012 read_state_ms=0.013 build_ms=0.790 eval_ms=12.049 writeback_ms=1.390 sample_ms=0.324 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE_BEGIN context=1004
+RT_PROFILE seq=701 ctx=0 L=1004 gather_kv_ms=0.000 read_state_ms=0.031 build_ms=0.978 eval_ms=575.387 writeback_ms=8.991 sample_ms=0.410 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1004 L=1 gather_kv_ms=0.012 read_state_ms=0.014 build_ms=0.796 eval_ms=13.403 writeback_ms=1.401 sample_ms=0.319 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1005 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.779 eval_ms=13.478 writeback_ms=1.343 sample_ms=0.324 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1006 L=1 gather_kv_ms=0.015 read_state_ms=0.015 build_ms=0.803 eval_ms=13.166 writeback_ms=1.379 sample_ms=0.325 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1007 L=1 gather_kv_ms=0.013 read_state_ms=0.015 build_ms=0.797 eval_ms=13.317 writeback_ms=1.400 sample_ms=0.319 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1008 L=1 gather_kv_ms=0.013 read_state_ms=0.015 build_ms=0.797 eval_ms=13.539 writeback_ms=1.391 sample_ms=0.340 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1009 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.831 eval_ms=13.613 writeback_ms=1.400 sample_ms=0.319 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1010 L=1 gather_kv_ms=0.013 read_state_ms=0.016 build_ms=0.768 eval_ms=13.435 writeback_ms=1.446 sample_ms=0.325 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1011 L=1 gather_kv_ms=0.013 read_state_ms=0.015 build_ms=0.774 eval_ms=13.419 writeback_ms=1.427 sample_ms=0.326 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1012 L=1 gather_kv_ms=0.014 read_state_ms=0.016 build_ms=0.798 eval_ms=13.354 writeback_ms=1.381 sample_ms=0.327 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1013 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.776 eval_ms=13.244 writeback_ms=1.394 sample_ms=0.326 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1014 L=1 gather_kv_ms=0.013 read_state_ms=0.015 build_ms=0.793 eval_ms=13.468 writeback_ms=1.423 sample_ms=0.334 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1015 L=1 gather_kv_ms=0.013 read_state_ms=0.015 build_ms=0.778 eval_ms=13.370 writeback_ms=1.338 sample_ms=0.366 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1016 L=1 gather_kv_ms=0.012 read_state_ms=0.015 build_ms=0.772 eval_ms=13.485 writeback_ms=1.409 sample_ms=0.325 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1017 L=1 gather_kv_ms=0.014 read_state_ms=0.014 build_ms=0.788 eval_ms=13.386 writeback_ms=1.366 sample_ms=0.378 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1018 L=1 gather_kv_ms=0.015 read_state_ms=0.015 build_ms=0.793 eval_ms=13.324 writeback_ms=1.362 sample_ms=0.326 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=701 ctx=1019 L=1 gather_kv_ms=0.015 read_state_ms=0.015 build_ms=0.809 eval_ms=13.288 writeback_ms=1.475 sample_ms=0.340 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE_BEGIN context=4019
+RT_PROFILE seq=702 ctx=0 L=4019 gather_kv_ms=0.000 read_state_ms=0.040 build_ms=0.931 eval_ms=5999.549 writeback_ms=178.510 sample_ms=0.435 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4019 L=1 gather_kv_ms=0.013 read_state_ms=0.013 build_ms=0.919 eval_ms=2367.904 writeback_ms=3.200 sample_ms=0.735 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4020 L=1 gather_kv_ms=0.013 read_state_ms=0.015 build_ms=0.827 eval_ms=220.801 writeback_ms=1.667 sample_ms=0.162 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4021 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.850 eval_ms=21.292 writeback_ms=1.641 sample_ms=0.450 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4022 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.739 eval_ms=17.534 writeback_ms=1.879 sample_ms=0.357 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4023 L=1 gather_kv_ms=0.014 read_state_ms=0.014 build_ms=0.935 eval_ms=18.047 writeback_ms=1.427 sample_ms=0.200 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4024 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.832 eval_ms=17.941 writeback_ms=1.774 sample_ms=0.452 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4025 L=1 gather_kv_ms=0.014 read_state_ms=0.012 build_ms=0.849 eval_ms=18.555 writeback_ms=1.824 sample_ms=0.413 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4026 L=1 gather_kv_ms=0.015 read_state_ms=0.015 build_ms=0.929 eval_ms=17.983 writeback_ms=1.771 sample_ms=0.316 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4027 L=1 gather_kv_ms=0.015 read_state_ms=0.014 build_ms=0.967 eval_ms=18.425 writeback_ms=2.087 sample_ms=0.252 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4028 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.774 eval_ms=18.623 writeback_ms=1.603 sample_ms=0.327 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4029 L=1 gather_kv_ms=0.016 read_state_ms=0.016 build_ms=1.077 eval_ms=17.769 writeback_ms=1.927 sample_ms=0.368 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4030 L=1 gather_kv_ms=0.015 read_state_ms=0.014 build_ms=1.010 eval_ms=18.373 writeback_ms=1.548 sample_ms=0.291 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4031 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.847 eval_ms=17.614 writeback_ms=1.755 sample_ms=0.427 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4032 L=1 gather_kv_ms=0.015 read_state_ms=0.013 build_ms=0.840 eval_ms=18.673 writeback_ms=1.750 sample_ms=0.320 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4033 L=1 gather_kv_ms=0.014 read_state_ms=0.016 build_ms=0.845 eval_ms=18.371 writeback_ms=1.817 sample_ms=0.377 host_bytes_in=0 host_bytes_out=993280
+RT_PROFILE seq=702 ctx=4034 L=1 gather_kv_ms=0.018 read_state_ms=0.013 build_ms=0.895 eval_ms=18.494 writeback_ms=1.821 sample_ms=0.337 host_bytes_in=0 host_bytes_out=993280

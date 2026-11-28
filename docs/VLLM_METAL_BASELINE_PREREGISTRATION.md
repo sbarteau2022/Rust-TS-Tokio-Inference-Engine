@@ -1,7 +1,7 @@
 ---
 title: "Preregistration: vllm-metal frozen baseline arm B0"
 document_type: "research"
-version: "1.1.0"
+version: "1.2.0"
 date: "2026-11-18T00:00:00Z"
 implementation_date: null
 author: "Claude for Stewart Barteau"
@@ -84,3 +84,32 @@ After owner approval: install vllm-metal on the Mac, run the load check on the C
 
 1.0.0 — 2026-11-18 — Drafted for owner review; not frozen.
 1.1.0 — 2026-11-18 — Owner approval: GPU memory utilization 0.80, max output tokens 4096, hardware recorded. Frozen before any B0 run.
+
+# Amendment A1 — 2026-11-18: target model changed to Qwen3.6Cyber
+
+Owner decision (2026-11-18): run the baseline on `~/Desktop/Qwen3.6Cyber`. Everything above stays frozen as written; this amendment adds arms and records why the original arms did not run.
+
+**Original arms not run.** B0a, B0b, N0 and N0m require the Combined bytes (identity `509cc925…`). The recorded path `~/models/fused/Qwen3.6-MoE-Combined` no longer exists and a Spotlight search on 2026-11-18 found no copy. Per the falsifier clause, B0 is recorded as failed (checkpoint unavailable); no result is substituted.
+
+**New arms.**
+
+| ID | Engine | Settings |
+|---|---|---|
+| B1a | vllm-metal | prefix caching off, no speculative decoding |
+| B1b | vllm-metal | prefix caching on, no speculative decoding |
+| N0c | current native engine (`rs_qwen_*`) | MTP off, regular KV |
+| N0cm | current native engine | MTP on (sidecar `model-mtp.safetensors`); reported separately, never compared to B1 as like-for-like |
+
+**Model identity.** `/Users/stewartbarteau/Desktop/Qwen3.6Cyber`, base weights only (the `adapters/` directory is not loaded). Content identity `87d51dbd23140ea307901512023dc5de0636dbf312bc0b087b245aae78c63a5f` from `serving::weights::Manifest::read` (20,000,101,760 payload bytes; hashed 2026-11-18 in 33.4 s). That identity covers every regular file in the directory, including `README.md`, `design.md` and `serve.sh`, so any edit there changes it: each run re-hashes and must match. Architecture `qwen3_5_moe` (40 layers, 10 full attention, 30 gated-delta, 256 experts), 4-bit affine group 64 with 8-bit expert gates. Chat template SHA-256 `55d4931433fe502b794226ee7f4d206a6bdd436ac9f80eb7d8ebb4c639f9ea0c`, identical to the frozen value.
+
+**Software.** vllm 0.33.0, vllm-metal 0.33.0, mlx 0.32.4, mlx-lm 0.32.3.dev12 (Homebrew `/opt/homebrew/bin/vllm`). The native engine uses the same MLX 0.32.4. The protocol cites the v0.28 release notes; results are attributed to 0.33.0 only.
+
+**Unchanged.** `--gpu-memory-utilization 0.80`, max output tokens 4096, greedy decoding, the prompt fixtures, concurrency 1/2/4/8/16, warm-up plus three repetitions, admission and decision rules, failure recording.
+
+**Added risks.**
+- N0's existing quality evidence (held-out 15/16, continuation bounds) was measured on Combined, not on this checkpoint. N0c quality is measured in this run; nothing is inherited.
+- If vllm-metal 0.33.0 does not accept `--gpu-memory-utilization`, B1a/B1b fail as specified; no substitute setting without a further amendment.
+- `fixtures/native-model.path` still names Combined and is left unchanged as historical evidence; N0c passes the Cyber path explicitly.
+
+1.2.0 — 2026-11-18 — Amendment A1 (owner decision): arms B1a, B1b, N0c, N0cm on Qwen3.6Cyber; B0 recorded as not run.
+

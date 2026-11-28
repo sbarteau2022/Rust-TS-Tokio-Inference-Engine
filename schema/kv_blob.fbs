@@ -1,0 +1,64 @@
+// FlatBuffers schema for disk-persisted rt KV prefix blocks and recurrent
+// boundary states. Uses strictly fixed-width integers (no platform-sized ints)
+// and stores Q32.31 hyperbolic/torus coordinates as exact int64 raw values.
+//
+// Block blobs: file_identifier "RTKV" (.rtkv)
+// State blobs: file_identifier "RTST" (.rtst)
+
+namespace RtStore;
+
+struct Q32_31 {
+  raw: int64;
+}
+
+struct LorentzPoint {
+  t: Q32_31;
+  x: Q32_31;
+  y: Q32_31;
+  z: Q32_31;
+}
+
+struct TorusPhase {
+  theta0: Q32_31;
+  theta1: Q32_31;
+}
+
+struct KvSlotDesc {
+  base_float: uint64;
+  kv_heads: uint32;
+  head_dim: uint32;
+  model_layer: uint32;
+  reserved0: uint32;
+}
+
+table KvBlockBlob {
+  version: uint16 = 1;
+  model_digest: [ubyte];
+  layout_digest: [ubyte];
+  block_hash: [ubyte];
+  parent_hash: [ubyte];
+  block_index: uint32;
+  page_tokens: uint32;
+  page_floats: uint64;
+  tokens: [uint32];
+  salt: [ubyte];
+  slots: [KvSlotDesc];
+  h3_address: LorentzPoint;
+  t2_address: TorusPhase;
+  page_digest: [ubyte];
+  page_f32_le: [ubyte];
+  receipt_digest: [ubyte];
+}
+
+table KvStateBlob {
+  version: uint16 = 1;
+  model_digest: [ubyte];
+  layout_digest: [ubyte];
+  block_hash: [ubyte];
+  snapshot_floats: uint64;
+  state_digest: [ubyte];
+  state_f32_le: [ubyte];
+}
+
+root_type KvBlockBlob;
+file_identifier "RTKV";
