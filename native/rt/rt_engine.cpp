@@ -164,8 +164,8 @@ struct rt_engine {
           shape(),
           layout(),
           executor(build_executor(model.desc, pool_desc, weights)),
-          pages(p.page_count, p.host_page_count, executor->page_floats()),
-          snapshots(p.snapshot_count, executor->snapshot_floats()),
+          pages(p.page_count, p.host_page_count, executor->page_floats(), weights != nullptr),
+          snapshots(p.snapshot_count, executor->snapshot_floats(), weights != nullptr),
           embeds(0, 0, model.desc.hidden_size),
           on_complete(cb),
           ctx(c) {
@@ -422,8 +422,8 @@ int32_t rt_engine_describe(const rt_engine* engine, rt_engine_caps* out, rt_erro
         c.determinism_modes = engine->executor->determinism_modes();
         c.max_in_flight = engine->pool_desc.max_in_flight;
         c.executor = engine->pool_desc.executor;
-        c.page_bytes = engine->executor->page_floats() * 4u;
-        c.snapshot_bytes = engine->executor->snapshot_floats() * 4u;
+        c.page_bytes = engine->executor->page_floats() * (engine->pages.is_bf16() ? 2u : 4u);
+        c.snapshot_bytes = engine->executor->snapshot_floats() * (engine->snapshots.is_bf16() ? 2u : 4u);
         *out = c;
     });
 }
@@ -705,8 +705,7 @@ int32_t rt_page_read(rt_engine* engine, rt_page_ref page, float* out, uint64_t f
         std::lock_guard<std::mutex> lk(engine->mu);
         check_floats(floats, engine->pages.page_floats(), "rt_page_read");
         engine->pages.check_unpinned(page);
-        const float* src = engine->pages.data(page);
-        std::copy(src, src + floats, out);
+        engine->pages.read_floats(page, out, floats);
     });
 }
 
@@ -717,7 +716,7 @@ int32_t rt_page_write(rt_engine* engine, rt_page_ref page, const float* in, uint
         std::lock_guard<std::mutex> lk(engine->mu);
         check_floats(floats, engine->pages.page_floats(), "rt_page_write");
         engine->pages.check_unpinned(page);
-        std::copy(in, in + floats, engine->pages.data(page));
+        engine->pages.write_floats(page, in, floats);
     });
 }
 
@@ -728,8 +727,7 @@ int32_t rt_snapshot_read(rt_engine* engine, rt_snapshot_ref snap, float* out, ui
         std::lock_guard<std::mutex> lk(engine->mu);
         check_floats(floats, engine->snapshots.floats_per_snapshot(), "rt_snapshot_read");
         engine->snapshots.check_unpinned(snap);
-        const float* src = engine->snapshots.data(snap);
-        std::copy(src, src + floats, out);
+        engine->snapshots.read_floats(snap, out, floats);
     });
 }
 
@@ -740,7 +738,7 @@ int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* 
         std::lock_guard<std::mutex> lk(engine->mu);
         check_floats(floats, engine->snapshots.floats_per_snapshot(), "rt_snapshot_write");
         engine->snapshots.check_unpinned(snap);
-        std::copy(in, in + floats, engine->snapshots.data(snap));
+        engine->snapshots.write_floats(snap, in, floats);
     });
 }
 

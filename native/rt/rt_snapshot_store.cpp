@@ -5,6 +5,7 @@
 #include "rt_snapshot_store.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -21,16 +22,39 @@ std::string snap_name(const char* what, rt_snapshot_ref s) {
 
 std::string at(uint32_t i) { return "snaps[" + std::to_string(i) + "]: "; }
 
+#ifdef RT_HAVE_MLX_EXECUTOR
+inline float bf16_to_f32(uint16_t v) {
+    uint32_t u = uint32_t(v) << 16;
+    float f;
+    std::memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
+inline uint16_t f32_to_bf16(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof(u));
+    if ((u & 0x7FFFFFFFu) > 0x7F800000u) return uint16_t((u >> 16) | 0x0040u);
+    uint32_t lsb = (u >> 16) & 1u;
+    u += 0x7FFFu + lsb;
+    return uint16_t(u >> 16);
+}
+#endif
+
 }  // namespace
 
-SnapshotStore::SnapshotStore(uint32_t count, uint64_t floats_per_snapshot)
-    : floats_(floats_per_snapshot), slots_(count) {
+SnapshotStore::SnapshotStore(uint32_t count, uint64_t floats_per_snapshot, bool use_bf16)
+    : floats_(floats_per_snapshot), use_bf16_(use_bf16), slots_(count) {
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (count > 0 && floats_per_snapshot > 0) {
-        device_pool_ = mlx::core::zeros({int(count), int(floats_per_snapshot)}, mlx::core::float32, mlx::core::Device::gpu);
+        const auto dt = use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32;
+        device_pool_ = mlx::core::zeros({int(count), int(floats_per_snapshot)}, dt, mlx::core::Device::gpu);
         mlx::core::eval(device_pool_);
         mlx::core::synchronize(mlx::core::default_stream(mlx::core::Device::gpu));
+    } else if (use_bf16_) {
+        device_pool_ = mlx::core::zeros({0}, mlx::core::bfloat16);
     }
+#else
+    use_bf16_ = false;
 #endif
 }
 
@@ -65,7 +89,11 @@ std::vector<rt_snapshot_ref> SnapshotStore::alloc(uint32_t count) {
         s.allocated = true;
 #ifdef RT_HAVE_MLX_EXECUTOR
         if (floats_ > 0) {
-            std::fill_n(device_pool_.data<float>() + uint64_t(i) * floats_, floats_, 0.0f);
+            if (use_bf16_) {
+                std::fill_n(device_pool_.data<uint16_t>() + uint64_t(i) * floats_, floats_, uint16_t(0));
+            } else {
+                std::fill_n(device_pool_.data<float>() + uint64_t(i) * floats_, floats_, 0.0f);
+            }
         }
 #else
         s.data.assign(floats_, 0.0f);
@@ -154,6 +182,7 @@ void SnapshotStore::check_unpinned(rt_snapshot_ref snap) const {
 float* SnapshotStore::data(rt_snapshot_ref snap) {
 #ifdef RT_HAVE_MLX_EXECUTOR
     (void)checked(snap);
+    if (use_bf16_) fail(RT_UNSUPPORTED, "SnapshotStore::data() float* unavailable on bfloat16 store");
     return floats_ ? (device_pool_.data<float>() + uint64_t(snap.index) * floats_) : nullptr;
 #else
     return checked(snap).data.data();
@@ -162,9 +191,42 @@ float* SnapshotStore::data(rt_snapshot_ref snap) {
 const float* SnapshotStore::data(rt_snapshot_ref snap) const {
 #ifdef RT_HAVE_MLX_EXECUTOR
     (void)checked(snap);
+    if (use_bf16_) fail(RT_UNSUPPORTED, "SnapshotStore::data() float* unavailable on bfloat16 store");
     return floats_ ? (device_pool_.data<float>() + uint64_t(snap.index) * floats_) : nullptr;
 #else
     return checked(snap).data.data();
+#endif
+}
+
+void SnapshotStore::read_floats(rt_snapshot_ref snap, float* out, uint64_t floats) const {
+    if (floats != floats_) fail(RT_INVALID_ARGUMENT, "SnapshotStore::read_floats: size mismatch");
+    (void)checked(snap);
+    if (floats == 0) return;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    if (use_bf16_) {
+        const uint16_t* src = device_pool_.data<uint16_t>() + uint64_t(snap.index) * floats_;
+        for (uint64_t k = 0; k < floats; ++k) out[k] = bf16_to_f32(src[k]);
+        return;
+    }
+    std::copy_n(device_pool_.data<float>() + uint64_t(snap.index) * floats_, floats, out);
+#else
+    std::copy_n(checked(snap).data.data(), floats, out);
+#endif
+}
+
+void SnapshotStore::write_floats(rt_snapshot_ref snap, const float* in, uint64_t floats) {
+    if (floats != floats_) fail(RT_INVALID_ARGUMENT, "SnapshotStore::write_floats: size mismatch");
+    (void)checked(snap);
+    if (floats == 0) return;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    if (use_bf16_) {
+        uint16_t* dst = device_pool_.data<uint16_t>() + uint64_t(snap.index) * floats_;
+        for (uint64_t k = 0; k < floats; ++k) dst[k] = f32_to_bf16(in[k]);
+        return;
+    }
+    std::copy_n(in, floats, device_pool_.data<float>() + uint64_t(snap.index) * floats_);
+#else
+    std::copy_n(in, floats, checked(snap).data.data());
 #endif
 }
 

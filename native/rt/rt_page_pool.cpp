@@ -3,6 +3,7 @@
 #include "rt_page_pool.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,16 +32,39 @@ void bump_on_release(SlotT& s) {
     if (s.generation == kGenMax) s.retired = true;
 }
 
+#ifdef RT_HAVE_MLX_EXECUTOR
+inline float bf16_to_f32(uint16_t v) {
+    uint32_t u = uint32_t(v) << 16;
+    float f;
+    std::memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
+inline uint16_t f32_to_bf16(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof(u));
+    if ((u & 0x7FFFFFFFu) > 0x7F800000u) return uint16_t((u >> 16) | 0x0040u);
+    uint32_t lsb = (u >> 16) & 1u;
+    u += 0x7FFFu + lsb;
+    return uint16_t(u >> 16);
+}
+#endif
+
 }  // namespace
 
-PagePool::PagePool(uint32_t page_count, uint32_t host_slots, uint64_t page_floats)
-    : page_floats_(page_floats), slots_(page_count), host_(host_slots) {
+PagePool::PagePool(uint32_t page_count, uint32_t host_slots, uint64_t page_floats, bool use_bf16)
+    : page_floats_(page_floats), use_bf16_(use_bf16), slots_(page_count), host_(host_slots) {
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (page_count > 0 && page_floats > 0) {
-        device_pool_ = mlx::core::zeros({int(page_count), int(page_floats)}, mlx::core::float32, mlx::core::Device::gpu);
+        const auto dt = use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32;
+        device_pool_ = mlx::core::zeros({int(page_count), int(page_floats)}, dt, mlx::core::Device::gpu);
         mlx::core::eval(device_pool_);
         mlx::core::synchronize(mlx::core::default_stream(mlx::core::Device::gpu));
+    } else if (use_bf16_) {
+        device_pool_ = mlx::core::zeros({0}, mlx::core::bfloat16);
     }
+#else
+    use_bf16_ = false;
 #endif
 }
 
@@ -75,7 +99,11 @@ std::vector<rt_page_ref> PagePool::alloc(uint32_t count) {
         s.allocated = true;
 #ifdef RT_HAVE_MLX_EXECUTOR
         if (page_floats_ > 0) {
-            std::fill_n(device_pool_.data<float>() + uint64_t(i) * page_floats_, page_floats_, 0.0f);
+            if (use_bf16_) {
+                std::fill_n(device_pool_.data<uint16_t>() + uint64_t(i) * page_floats_, page_floats_, uint16_t(0));
+            } else {
+                std::fill_n(device_pool_.data<float>() + uint64_t(i) * page_floats_, page_floats_, 0.0f);
+            }
         }
 #else
         s.data.assign(page_floats_, 0.0f);
@@ -129,8 +157,15 @@ void PagePool::copy(rt_page_ref src, rt_page_ref dst) {
     if (dp->pins > 0) fail(RT_BUSY, "copy dst: " + page_name("pinned", dst));
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (page_floats_ > 0) {
-        float* base = device_pool_.data<float>();
-        std::copy_n(base + uint64_t(src.index) * page_floats_, page_floats_, base + uint64_t(dst.index) * page_floats_);
+        if (use_bf16_) {
+            uint16_t* base = device_pool_.data<uint16_t>();
+            std::copy_n(base + uint64_t(src.index) * page_floats_, page_floats_,
+                        base + uint64_t(dst.index) * page_floats_);
+        } else {
+            float* base = device_pool_.data<float>();
+            std::copy_n(base + uint64_t(src.index) * page_floats_, page_floats_,
+                        base + uint64_t(dst.index) * page_floats_);
+        }
     }
 #else
     std::copy(sp->data.begin(), sp->data.end(), dp->data.begin());
@@ -156,8 +191,14 @@ rt_host_ref PagePool::spill(rt_page_ref page) {
     hs.used = true;
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (page_floats_ > 0) {
-        const float* p = device_pool_.data<float>() + uint64_t(page.index) * page_floats_;
-        hs.data.assign(p, p + page_floats_);
+        if (use_bf16_) {
+            const uint16_t* p = device_pool_.data<uint16_t>() + uint64_t(page.index) * page_floats_;
+            hs.data.resize(page_floats_);
+            for (uint64_t k = 0; k < page_floats_; ++k) hs.data[k] = bf16_to_f32(p[k]);
+        } else {
+            const float* p = device_pool_.data<float>() + uint64_t(page.index) * page_floats_;
+            hs.data.assign(p, p + page_floats_);
+        }
     } else {
         hs.data.clear();
     }
@@ -188,7 +229,12 @@ rt_page_ref PagePool::restore(rt_host_ref host) {
     s.allocated = true;
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (page_floats_ > 0) {
-        std::copy_n(hs.data.data(), page_floats_, device_pool_.data<float>() + uint64_t(i) * page_floats_);
+        if (use_bf16_) {
+            uint16_t* dst = device_pool_.data<uint16_t>() + uint64_t(i) * page_floats_;
+            for (uint64_t k = 0; k < page_floats_; ++k) dst[k] = f32_to_bf16(hs.data[k]);
+        } else {
+            std::copy_n(hs.data.data(), page_floats_, device_pool_.data<float>() + uint64_t(i) * page_floats_);
+        }
     }
     hs.data.clear();
 #else
@@ -247,6 +293,7 @@ void PagePool::check_unpinned(rt_page_ref page) const {
 float* PagePool::data(rt_page_ref page) {
 #ifdef RT_HAVE_MLX_EXECUTOR
     (void)checked(page);
+    if (use_bf16_) fail(RT_UNSUPPORTED, "PagePool::data() float* unavailable on bfloat16 pool");
     return page_floats_ ? (device_pool_.data<float>() + uint64_t(page.index) * page_floats_) : nullptr;
 #else
     return checked(page).data.data();
@@ -255,9 +302,42 @@ float* PagePool::data(rt_page_ref page) {
 const float* PagePool::data(rt_page_ref page) const {
 #ifdef RT_HAVE_MLX_EXECUTOR
     (void)checked(page);
+    if (use_bf16_) fail(RT_UNSUPPORTED, "PagePool::data() float* unavailable on bfloat16 pool");
     return page_floats_ ? (device_pool_.data<float>() + uint64_t(page.index) * page_floats_) : nullptr;
 #else
     return checked(page).data.data();
+#endif
+}
+
+void PagePool::read_floats(rt_page_ref page, float* out, uint64_t floats) const {
+    if (floats != page_floats_) fail(RT_INVALID_ARGUMENT, "PagePool::read_floats: size mismatch");
+    (void)checked(page);
+    if (floats == 0) return;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    if (use_bf16_) {
+        const uint16_t* src = device_pool_.data<uint16_t>() + uint64_t(page.index) * page_floats_;
+        for (uint64_t k = 0; k < floats; ++k) out[k] = bf16_to_f32(src[k]);
+        return;
+    }
+    std::copy_n(device_pool_.data<float>() + uint64_t(page.index) * page_floats_, floats, out);
+#else
+    std::copy_n(checked(page).data.data(), floats, out);
+#endif
+}
+
+void PagePool::write_floats(rt_page_ref page, const float* in, uint64_t floats) {
+    if (floats != page_floats_) fail(RT_INVALID_ARGUMENT, "PagePool::write_floats: size mismatch");
+    (void)checked(page);
+    if (floats == 0) return;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    if (use_bf16_) {
+        uint16_t* dst = device_pool_.data<uint16_t>() + uint64_t(page.index) * page_floats_;
+        for (uint64_t k = 0; k < floats; ++k) dst[k] = f32_to_bf16(in[k]);
+        return;
+    }
+    std::copy_n(in, floats, device_pool_.data<float>() + uint64_t(page.index) * page_floats_);
+#else
+    std::copy_n(in, floats, checked(page).data.data());
 #endif
 }
 

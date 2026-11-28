@@ -579,7 +579,8 @@ private:
                                                      {int(pages.page_count()), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
                     slot_slice = mx::reshape(slot_slice, {int(pages.page_count()), 2, int(P), Hkv, D}, *s_);
                     mx::array gathered = mx::take(slot_slice, *idx_arr, 0, *s_);
-                    gathered = mx::astype(mx::transpose(gathered, {1, 3, 0, 2, 4}, *s_), mx::bfloat16, *s_);
+                    gathered = mx::transpose(gathered, {1, 3, 0, 2, 4}, *s_);
+                    if (!pages.is_bf16()) gathered = mx::astype(gathered, mx::bfloat16, *s_);
                     gathered = mx::reshape(gathered, {2, Hkv, int(num_blocks * P), D}, *s_);
                     pk.emplace(mx::slice(gathered, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_));
                     pv.emplace(mx::slice(gathered, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_));
@@ -597,17 +598,17 @@ private:
                 const auto ts = clk::now();
                 const mx::array& snap_pool = snapshots.device_array();
                 mx::array state = has_snap_in
-                    ? mx::astype(mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li])},
-                                                       {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n)}, *s_),
-                                             {1, Hv, Dv, Dk}, *s_),
-                                 mx::bfloat16, *s_)
+                    ? mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li])},
+                                            {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n)}, *s_),
+                                  {1, Hv, Dv, Dk}, *s_)
                     : mx::zeros({1, Hv, Dv, Dk}, mx::bfloat16, *s_);
+                if (has_snap_in && !snapshots.is_bf16()) state = mx::astype(state, mx::bfloat16, *s_);
                 mx::array conv = has_snap_in
-                    ? mx::astype(mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li] + st_n)},
-                                                       {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n + cv_n)}, *s_),
-                                             {1, K - 1, cd}, *s_),
-                                 mx::bfloat16, *s_)
+                    ? mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li] + st_n)},
+                                            {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n + cv_n)}, *s_),
+                                  {1, K - 1, cd}, *s_)
                     : mx::zeros({1, K - 1, cd}, mx::bfloat16, *s_);
+                if (has_snap_in && !snapshots.is_bf16()) conv = mx::astype(conv, mx::bfloat16, *s_);
                 state_ms += ms(ts, clk::now());
                 r = gated_delta(h, li, conv, state);
                 st_out.push_back({li, conv, state});
@@ -634,6 +635,7 @@ private:
         // Write new K/V and recurrent state in-place (refcount == 1 after forward eval).
         if (!kv_out.empty()) {
             mx::array pool = pages.take_device_array();
+            const bool bf16 = pages.is_bf16();
             for (const KvOut& o : kv_out) {
                 const rt_layer_desc& Ld = layers_[o.layer];
                 const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[o.layer])];
@@ -650,10 +652,12 @@ private:
                                              {1, int(Hkv), int(local_start + count), int(D)}, *s_);
                     mx::array vc = mx::slice(o.v, {0, 0, int(local_start), 0},
                                              {1, int(Hkv), int(local_start + count), int(D)}, *s_);
-                    kc = mx::astype(mx::reshape(mx::transpose(kc, {0, 2, 1, 3}, *s_), {1, int(count * Hkv * D)}, *s_),
-                                    mx::float32, *s_);
-                    vc = mx::astype(mx::reshape(mx::transpose(vc, {0, 2, 1, 3}, *s_), {1, int(count * Hkv * D)}, *s_),
-                                    mx::float32, *s_);
+                    kc = mx::reshape(mx::transpose(kc, {0, 2, 1, 3}, *s_), {1, int(count * Hkv * D)}, *s_);
+                    vc = mx::reshape(mx::transpose(vc, {0, 2, 1, 3}, *s_), {1, int(count * Hkv * D)}, *s_);
+                    if (!bf16) {
+                        kc = mx::astype(kc, mx::float32, *s_);
+                        vc = mx::astype(vc, mx::float32, *s_);
+                    }
                     const int k_off = int(kv_s.base + (0 * P + slot_start) * Hkv * D);
                     const int v_off = int(kv_s.base + (1 * P + slot_start) * Hkv * D);
                     pool = mx::slice_update(pool, kc, {p_idx, k_off}, {p_idx + 1, k_off + int(count * Hkv * D)}, *s_);
@@ -671,13 +675,13 @@ private:
         }
         if (!st_out.empty()) {
             mx::array snap_pool = snapshots.take_device_array();
+            const bool bf16 = snapshots.is_bf16();
             const int s_idx = int(s.snapshot_out.index);
             for (const StOut& o : st_out) {
                 const uint64_t st_n = o.state.size(), cv_n = o.conv.size();
-                mx::array combined = mx::astype(
-                    mx::concatenate(
-                        {mx::reshape(o.state, {1, int(st_n)}, *s_), mx::reshape(o.conv, {1, int(cv_n)}, *s_)}, 1, *s_),
-                    mx::float32, *s_);
+                mx::array combined = mx::concatenate(
+                    {mx::reshape(o.state, {1, int(st_n)}, *s_), mx::reshape(o.conv, {1, int(cv_n)}, *s_)}, 1, *s_);
+                if (!bf16) combined = mx::astype(combined, mx::float32, *s_);
                 const int off = int(state_off_[o.layer]);
                 snap_pool = mx::slice_update(snap_pool, combined, {s_idx, off}, {s_idx + 1, off + int(st_n + cv_n)}, *s_);
             }

@@ -23,7 +23,7 @@ namespace rt {
 
 class PagePool {
 public:
-    PagePool(uint32_t page_count, uint32_t host_slots, uint64_t page_floats);
+    PagePool(uint32_t page_count, uint32_t host_slots, uint64_t page_floats, bool use_bf16 = false);
 
     // All-or-nothing. RT_OUT_OF_PAGES if fewer than `count` free slots.
     std::vector<rt_page_ref> alloc(uint32_t count);
@@ -48,6 +48,9 @@ public:
 
     float* data(rt_page_ref page);
     const float* data(rt_page_ref page) const;
+    void read_floats(rt_page_ref page, float* out, uint64_t floats) const;
+    void write_floats(rt_page_ref page, const float* in, uint64_t floats);
+    bool is_bf16() const { return use_bf16_; }
 
     uint64_t page_floats() const;
     uint32_t page_count() const;
@@ -60,7 +63,7 @@ public:
     const mlx::core::array& device_array() const { return device_pool_; }
     mlx::core::array take_device_array() {
         mlx::core::array out = std::move(device_pool_);
-        device_pool_ = mlx::core::zeros({0}, mlx::core::float32);
+        device_pool_ = mlx::core::zeros({0}, use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32);
         return out;
     }
     void set_device_array(mlx::core::array arr) { device_pool_ = std::move(arr); }
@@ -94,6 +97,7 @@ private:
     const Slot& checked(rt_page_ref page) const;
 
     uint64_t page_floats_;
+    bool use_bf16_ = false;
     std::vector<Slot> slots_;
     std::vector<HostSlot> host_;
 #ifdef RT_HAVE_MLX_EXECUTOR

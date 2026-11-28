@@ -15,7 +15,7 @@ namespace rt {
 
 class SnapshotStore {
 public:
-    SnapshotStore(uint32_t count, uint64_t floats_per_snapshot);
+    SnapshotStore(uint32_t count, uint64_t floats_per_snapshot, bool use_bf16 = false);
 
     std::vector<rt_snapshot_ref> alloc(uint32_t count);   // all-or-nothing, RT_OUT_OF_PAGES
     void free(const rt_snapshot_ref* snaps, uint32_t count);  // validate all first; RT_BUSY if pinned
@@ -27,6 +27,9 @@ public:
     // Newly allocated snapshots are zero-filled.
     float* data(rt_snapshot_ref snap);
     const float* data(rt_snapshot_ref snap) const;
+    void read_floats(rt_snapshot_ref snap, float* out, uint64_t floats) const;
+    void write_floats(rt_snapshot_ref snap, const float* in, uint64_t floats);
+    bool is_bf16() const { return use_bf16_; }
 
     uint64_t floats_per_snapshot() const;
     uint32_t count() const;
@@ -36,7 +39,7 @@ public:
     const mlx::core::array& device_array() const { return device_pool_; }
     mlx::core::array take_device_array() {
         mlx::core::array out = std::move(device_pool_);
-        device_pool_ = mlx::core::zeros({0}, mlx::core::float32);
+        device_pool_ = mlx::core::zeros({0}, use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32);
         return out;
     }
     void set_device_array(mlx::core::array arr) { device_pool_ = std::move(arr); }
@@ -61,6 +64,7 @@ private:
     const Slot& checked(rt_snapshot_ref snap) const;
 
     uint64_t floats_;
+    bool use_bf16_ = false;
     std::vector<Slot> slots_;
 #ifdef RT_HAVE_MLX_EXECUTOR
     mlx::core::array device_pool_ = mlx::core::zeros({0}, mlx::core::float32);
