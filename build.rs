@@ -25,6 +25,7 @@ fn main() {
         if rt_mlx {
             sources.push("native/rt/rt_mlx_executor.cpp");
             sources.push("native/rt/rt_mlx_model_executor.cpp");
+            sources.push("native/rt/rt_paged_sdpa.cpp");
             if cfg!(target_os = "macos") {
                 sources.push("native/rt/rt_metal4_tensorops.mm");
                 println!("cargo:rustc-link-lib=framework=Metal");

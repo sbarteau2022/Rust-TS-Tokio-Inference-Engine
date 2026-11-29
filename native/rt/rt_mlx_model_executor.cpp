@@ -3,6 +3,7 @@
 // mirrors mlx-lm 0.32.2 models/qwen3_5.py + qwen3_next.py (reference R1)
 // operation for operation, in float32.
 #include "rt_mlx_model_executor.h"
+#include "rt_paged_sdpa.h"
 #include "rt_sampling.h"
 
 #include <mlx/mlx.h>
@@ -18,6 +19,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace rt {
@@ -499,15 +501,14 @@ private:
                 {Hq * D, 1, 1}, {D, 1, 1}, {}, std::nullopt, false, *s_)[0];
             y = mx::reshape(out_2d, {1, 1, Hq * D}, *s_);
         } else if (kv_pool && block_table_u32) {
-            const uint32_t meta_vals[7] = {ctx, layout_.page_tokens, uint32_t(layout_.page_floats()),
-                                           uint32_t(kv_base), uint32_t(Hq), uint32_t(Hkv), uint32_t(D)};
-            mx::array meta(meta_vals, mx::Shape{7}, mx::uint32);
-            mx::array scale_arr(&Ld.attn_scale, mx::Shape{1}, mx::float32);
-            auto out_2d = c_paged_decode_(
-                {mx::reshape(q, {Hq, D}, *s_), mx::reshape(k, {Hkv, D}, *s_), mx::reshape(v, {Hkv, D}, *s_),
-                 *kv_pool, *block_table_u32, meta, scale_arr},
-                {mx::Shape{Hq, D}}, {mx::bfloat16}, {Hq * D, 1, 1}, {D, 1, 1}, {}, std::nullopt, false, *s_)[0];
-            y = mx::reshape(out_2d, {1, 1, Hq * D}, *s_);
+            // S1 (docs/RT_S1_PAGED_DECODE_DESIGN.md): MLX's vector SDPA kernels reading the
+            // paged pool through the block table; bitwise equal to the gather path (U-BIT).
+            const auto sel = rt::paged_sdpa_select(arch_, int(ctx) + L, Hq, Hkv, L, D);
+            const rt::PagedKvView view{kv_pool, block_table_u32, ctx, layout_.page_tokens,
+                                       uint32_t(layout_.page_floats()), uint32_t(kv_base)};
+            auto o = rt::paged_sdpa(mx::reshape(q, {Hq, L, D}, *s_), mx::reshape(k, {Hkv, L, D}, *s_),
+                                    mx::reshape(v, {Hkv, L, D}, *s_), view, Ld.attn_scale, sel, *s_);
+            y = mx::reshape(mx::transpose(mx::reshape(o, {1, Hq, L, D}, *s_), {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
         } else {
             auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
             auto vals = past_v ? mx::concatenate({*past_v, v}, 2, *s_) : v;
@@ -602,7 +603,7 @@ private:
             foscar_ready_ = (ctx == 0);
         }
         const bool can_foscar_decode = (L == 1 && ctx > 0 && kv_mode_foscar_qdot_ && foscar_ready_);
-        const bool can_paged_decode = (L == 1 && ctx > 0 && pages.is_bf16() && use_paged_metal_);
+        const bool can_paged_decode = (ctx > 0 && pages.is_bf16() && use_paged_metal_);
         std::optional<mx::array> idx_arr;
         std::optional<mx::array> block_table_u32;
         if (ctx > 0) {
@@ -648,7 +649,10 @@ private:
                 const KvSlot& kv_s = layout_.slots[slot];
                 const int Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
                 const bool foscar_layer = (can_foscar_decode && D <= 256 && (D % 8) == 0);
-                const bool paged_layer = (!foscar_layer && can_paged_decode && D <= 1024);
+                const bool paged_layer =
+                    (!foscar_layer && can_paged_decode &&
+                     rt::paged_sdpa_select(arch_, int(ctx + L), int(Ld.q_heads), Hkv, int(L), D).kind !=
+                         rt::PagedSdpaSelect::kUnsupported);
                 std::optional<mx::array> pk, pv;
                 if (ctx > 0 && !foscar_layer && !paged_layer) {
                     const auto tg = clk::now();
@@ -940,81 +944,6 @@ private:
                 return {g, beta};
             },
             true);
-        c_paged_decode_ = mx::fast::metal_kernel(
-            "rt_paged_decode_bf16",
-            {"q", "k_new", "v_new", "kv_pool", "block_table", "meta", "scale"},
-            {"out"},
-            R"METAL(
-                uint h = threadgroup_position_in_grid.x;
-                uint d = thread_position_in_threadgroup.x;
-                uint D = threads_per_threadgroup.x;
-
-                uint ctx         = meta[0];
-                uint P           = meta[1];
-                uint page_floats = meta[2];
-                uint kv_base     = meta[3];
-                uint Hq          = meta[4];
-                uint Hkv         = meta[5];
-
-                uint kv_h = (h * Hkv) / Hq;
-                float q_val = float(q[h * D + d]);
-                float scale_val = scale[0];
-
-                uint lane = d & 31u;
-                uint sg_id = d >> 5u;
-                uint num_sg = (D + 31u) >> 5u;
-                threadgroup float sg_sums[32];
-
-                float m = -INFINITY;
-                float l = 0.0f;
-                float acc = 0.0f;
-
-                for (uint t = 0; t <= ctx; ++t) {
-                    float k_val;
-                    float v_val;
-                    if (t < ctx) {
-                        uint blk = t / P;
-                        uint pos = t - blk * P;
-                        uint page_idx = block_table[blk];
-                        ulong base = ulong(page_idx) * ulong(page_floats) + ulong(kv_base);
-                        ulong k_off = base + ulong(pos) * ulong(Hkv * D) + ulong(kv_h * D + d);
-                        ulong v_off = base + ulong(P + pos) * ulong(Hkv * D) + ulong(kv_h * D + d);
-                        k_val = float(kv_pool[k_off]);
-                        v_val = float(kv_pool[v_off]);
-                    } else {
-                        uint kv_off = kv_h * D + d;
-                        k_val = float(k_new[kv_off]);
-                        v_val = float(v_new[kv_off]);
-                    }
-
-                    float partial = q_val * k_val;
-                    float s_sum = simd_sum(partial);
-                    float score;
-                    if (num_sg == 1u) {
-                        score = s_sum;
-                    } else {
-                        if (lane == 0u) sg_sums[sg_id] = s_sum;
-                        threadgroup_barrier(mem_flags::mem_threadgroup);
-                        if (sg_id == 0u) {
-                            float sg_v = (lane < num_sg) ? sg_sums[lane] : 0.0f;
-                            float tot = simd_sum(sg_v);
-                            if (lane == 0u) sg_sums[0] = tot;
-                        }
-                        threadgroup_barrier(mem_flags::mem_threadgroup);
-                        score = sg_sums[0];
-                    }
-                    score *= scale_val;
-
-                    float m_new = max(m, score);
-                    float alpha = metal::precise::exp(m - m_new);
-                    float p = metal::precise::exp(score - m_new);
-                    l = l * alpha + p;
-                    acc = acc * alpha + p * v_val;
-                    m = m_new;
-                }
-
-                out[h * D + d] = static_cast<bfloat16_t>(acc / l);
-            )METAL");
         c_kv_pack_int4_ = mx::fast::metal_kernel(
             "rt_kv_pack_int4",
             {"src"},
@@ -1228,11 +1157,19 @@ private:
 
     using CompiledFn = std::function<std::vector<mx::array>(const std::vector<mx::array>&)>;
     CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_;
-    mx::fast::CustomKernelFunction c_paged_decode_, c_kv_pack_int4_, c_foscar_qdot_splitk_, c_foscar_reduce_;
+    mx::fast::CustomKernelFunction c_kv_pack_int4_, c_foscar_qdot_splitk_, c_foscar_reduce_;
     mutable std::vector<FoscarSlot> foscar_kv_;
     mutable bool foscar_ready_ = false;
     bool weights_hf_layout_ = false;
     bool profile_ = std::getenv("RT_MLX_PROFILE") != nullptr && std::string(std::getenv("RT_MLX_PROFILE")) == "1";
+    // Device architecture string for S1 kernel selection (mirrors MLX's routing).
+    std::string arch_ = [] {
+        const auto& info = mx::device_info(mx::Device::gpu);
+        auto it = info.find("architecture");
+        if (it == info.end()) return std::string();
+        if (const auto* a = std::get_if<std::string>(&it->second)) return *a;
+        return std::string();
+    }();
     bool use_paged_metal_ = std::getenv("RT_MLX_PAGED_METAL") != nullptr && std::string(std::getenv("RT_MLX_PAGED_METAL")) == "1";
     bool kv_mode_foscar_qdot_ = std::getenv("RT_MLX_KV_MODE") != nullptr && std::string(std::getenv("RT_MLX_KV_MODE")) == "foscar_qdot";
     float ffd_delta_ = (std::getenv("RT_MLX_FFD_DELTA") != nullptr) ? std::strtof(std::getenv("RT_MLX_FFD_DELTA"), nullptr) : 0.0f;
