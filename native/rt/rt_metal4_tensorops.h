@@ -32,6 +32,23 @@ double rt_metal4_bench_gdn_chunkwise(uint32_t C, uint32_t Dk, uint32_t Dv);
 // Returns 1 if all checks pass, 0 on failure.
 int rt_metal4_verify_parity(char* report_buf, uint32_t report_cap);
 
+// Resident decode session for throughput measurement (see
+// docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md). Shapes: Hq query heads over Hkv KV heads
+// (G = Hq / Hkv rows per KV head), head_dim D (multiple of 32), context ctx.
+// Inputs (row-major): q_bf16 [Hq][D]; k_vals, v_vals [Hkv][ctx][D] int4 values in [-8, 7];
+// k_scales [Hkv][ctx][D/32] E8M0 (block over D); v_scales [Hkv][ceil(ctx/32)][D] E8M0 (block over ctx).
+// run() encodes n_calls dependent decode calls (output of call i is the query of call i+1) in one
+// MTL4 submission and waits; gpu_ms receives the GPU span from commit feedback.
+struct M4SplitKvSession;
+M4SplitKvSession* rt_metal4_splitkv_session_create(uint32_t Hq, uint32_t Hkv, uint32_t D, uint32_t ctx,
+                                                   const uint16_t* q_bf16, const int8_t* k_vals,
+                                                   const uint8_t* k_scales, const int8_t* v_vals,
+                                                   const uint8_t* v_scales, char* err_buf, uint32_t err_cap);
+int rt_metal4_splitkv_session_reset_q(M4SplitKvSession* s);
+int rt_metal4_splitkv_session_run(M4SplitKvSession* s, uint32_t n_calls, double* gpu_ms, char* err_buf, uint32_t err_cap);
+int rt_metal4_splitkv_session_read(M4SplitKvSession* s, uint16_t* out_bf16);  // [Hq][D] after the last run
+void rt_metal4_splitkv_session_destroy(M4SplitKvSession* s);
+
 }  // namespace rt
 
 extern "C" {

@@ -1068,6 +1068,228 @@ double rt_metal4_bench_gdn_chunkwise(uint32_t C, uint32_t Dk, uint32_t Dv) {
     return -1.0;
 }
 
+// ---- Resident Split-KV decode session (throughput harness) --------------------------------
+// Inputs are uploaded once. Call i reads Q from ping-pong buffer i%2 and writes its output into
+// buffer (i+1)%2 (the bf16 output [G, D] of one KV head has the same memory layout as that head's
+// Q tensor (D, G)), so chained calls are truly dependent, as layers are inside a step graph.
+struct M4SplitKvSession {
+    uint32_t Hq = 0, Hkv = 0, D = 0, ctx = 0, G = 0, num_splits = 0, ctx_pad = 0;
+    std::vector<id<MTLTensor>> k, v;            // per KV head
+    std::vector<SplitKvBuffers> part;           // per KV head (partials; .out unused)
+    id<MTLBuffer> qo[2] = {nil, nil};           // ping-pong, each Hkv * G * D bf16
+    std::vector<id<MTLTensor>> qview[2];        // per head, aliasing qo[p]
+    std::vector<id<MTL4ArgumentTable>> at_s1[2], at_red[2];  // [parity][head]
+    id<MTLResidencySet> rs = nil;
+    NSMutableArray* keep = nil;
+    std::vector<uint16_t> q_init;
+    uint32_t last_n = 0;
+};
+
+namespace {
+API_AVAILABLE(macos(27.0))
+void m4_session_upload_q(M4SplitKvSession* S, uint32_t parity, const uint16_t* q) {
+    std::memcpy(S->qo[parity].contents, q, size_t(S->Hq) * S->D * 2);
+}
+}  // namespace
+
+M4SplitKvSession* rt_metal4_splitkv_session_create(uint32_t Hq, uint32_t Hkv, uint32_t D, uint32_t ctx,
+                                                   const uint16_t* q_bf16, const int8_t* k_vals,
+                                                   const uint8_t* k_scales, const int8_t* v_vals,
+                                                   const uint8_t* v_scales, char* err_buf, uint32_t err_cap) {
+    auto fail = [&](const char* m) -> M4SplitKvSession* {
+        if (err_buf && err_cap) std::snprintf(err_buf, err_cap, "%s", m);
+        return nullptr;
+    };
+    Metal4State& st = get_state();
+    if (!st.caps.supported || !st.pso_splitkv_s1 || !st.pso_splitkv_red) return fail("Split-KV pipelines unavailable");
+    if (Hkv == 0 || Hq % Hkv != 0) return fail("Hq must be a multiple of Hkv");
+    if (D % 32 != 0 || D > st.pso_splitkv_red.maxTotalThreadsPerThreadgroup) return fail("D must be a multiple of 32 and <= reduce max threads");
+    if (ctx == 0) return fail("ctx must be > 0");
+    if (@available(macOS 27.0, *)) {
+        auto* S = new M4SplitKvSession();
+        S->Hq = Hq; S->Hkv = Hkv; S->D = D; S->ctx = ctx; S->G = Hq / Hkv;
+        S->num_splits = (ctx + 63) / 64;
+        S->ctx_pad = S->num_splits * 64;
+        S->keep = [NSMutableArray array];
+        S->q_init.assign(q_bf16, q_bf16 + size_t(Hq) * D);
+        NSError* err = nil;
+        S->rs = [st.device newResidencySetWithDescriptor:[[MTLResidencySetDescriptor alloc] init] error:&err];
+        if (!S->rs) { delete S; return fail("residency set creation failed"); }
+        const uint32_t kb_in = (ctx + 31) / 32;  // caller's V scale rows
+        for (uint32_t h = 0; h < Hkv; ++h) {
+            id<MTLTensor> kt = make_int4_e8m0_tensor(st.device, D, S->ctx_pad, 32, &err);
+            id<MTLTensor> vt = make_int4_e8m0_tensor(st.device, S->ctx_pad, D, 32, &err);
+            if (!kt || !vt) { delete S; return fail("K/V tensor allocation failed"); }
+            std::vector<int8_t> kv(size_t(S->ctx_pad) * D, 0), vv(size_t(D) * S->ctx_pad, 0);
+            std::vector<uint8_t> ks(size_t(S->ctx_pad) * (D / 32), 0x7F), vs(size_t(D) * (S->ctx_pad / 32), 0x7F);
+            for (uint32_t j = 0; j < ctx; ++j)
+                for (uint32_t d = 0; d < D; ++d) {
+                    kv[size_t(j) * D + d] = k_vals[(size_t(h) * ctx + j) * D + d];
+                    vv[size_t(d) * S->ctx_pad + j] = v_vals[(size_t(h) * ctx + j) * D + d];
+                }
+            for (uint32_t j = 0; j < ctx; ++j)
+                for (uint32_t b = 0; b < D / 32; ++b) ks[size_t(j) * (D / 32) + b] = k_scales[(size_t(h) * ctx + j) * (D / 32) + b];
+            for (uint32_t d = 0; d < D; ++d)
+                for (uint32_t b = 0; b < kb_in; ++b) vs[size_t(d) * (S->ctx_pad / 32) + b] = v_scales[(size_t(h) * kb_in + b) * D + d];
+            fill_q4_e8m0(kt, D, S->ctx_pad, kv, ks);
+            fill_q4_e8m0(vt, S->ctx_pad, D, vv, vs);
+            S->k.push_back(kt);
+            S->v.push_back(vt);
+            SplitKvBuffers b;
+            if (!make_splitkv_buffers(st.device, S->G, D, S->num_splits, MTLResourceStorageModePrivate, b)) {
+                delete S; return fail("partials allocation failed");
+            }
+            S->part.push_back(b);
+            [S->rs addAllocation:kt]; [S->rs addAllocation:vt];
+            [S->rs addAllocation:b.partOBuf]; [S->rs addAllocation:b.partM]; [S->rs addAllocation:b.partL];
+            [S->keep addObject:kt]; [S->keep addObject:vt]; [S->keep addObject:b.partOBuf];
+            [S->keep addObject:b.partO]; [S->keep addObject:b.partM]; [S->keep addObject:b.partL];
+        }
+        for (int p = 0; p < 2; ++p) {
+            S->qo[p] = [st.device newBufferWithLength:size_t(Hq) * D * 2 options:MTLResourceStorageModeShared];
+            if (!S->qo[p]) { delete S; return fail("q/out buffer allocation failed"); }
+            [S->rs addAllocation:S->qo[p]];
+            [S->keep addObject:S->qo[p]];
+            for (uint32_t h = 0; h < Hkv; ++h) {
+                MTLTensorDescriptor* qd = [[MTLTensorDescriptor alloc] init];
+                qd.dataType = MTLTensorDataTypeBFloat16;
+                qd.dimensions = [[MTLTensorExtents alloc] initWithRank:2 values:(const NSInteger[]){NSInteger(D), NSInteger(S->G)}];
+                qd.strides = [[MTLTensorExtents alloc] initWithRank:2 values:(const NSInteger[]){1, NSInteger(D)}];
+                qd.usage = MTLTensorUsageCompute;
+                qd.storageMode = MTLStorageModeShared;
+                id<MTLTensor> qt = [S->qo[p] newTensorWithDescriptor:qd offset:size_t(h) * S->G * D * 2 error:&err];
+                if (!qt) { delete S; return fail("q view tensor creation failed"); }
+                S->qview[p].push_back(qt);
+                [S->rs addAllocation:qt];
+                [S->keep addObject:qt];
+            }
+        }
+        // Constant inputs and argument tables are built once; their bindings never change.
+        struct { uint32_t x, y, z, w; } params = {S->G, D, ctx, 0u};
+        const float attn_scale = 1.0f / std::sqrt(float(D));
+        struct { uint32_t x, y; } red_dims = {S->G, S->num_splits};
+        id<MTLBuffer> pB = [st.device newBufferWithBytes:&params length:sizeof(params) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> sB = [st.device newBufferWithBytes:&attn_scale length:sizeof(attn_scale) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> rB = [st.device newBufferWithBytes:&red_dims length:sizeof(red_dims) options:MTLResourceStorageModeShared];
+        [S->rs addAllocation:pB]; [S->rs addAllocation:sB]; [S->rs addAllocation:rB];
+        [S->keep addObject:pB]; [S->keep addObject:sB]; [S->keep addObject:rB];
+        for (int p = 0; p < 2; ++p) {
+            for (uint32_t h = 0; h < Hkv; ++h) {
+                MTL4ArgumentTableDescriptor* ad = [[MTL4ArgumentTableDescriptor alloc] init];
+                ad.maxBufferBindCount = 8;
+                id<MTL4ArgumentTable> a1 = [st.device newArgumentTableWithDescriptor:ad error:&err];
+                ad.maxBufferBindCount = 5;
+                id<MTL4ArgumentTable> a2 = [st.device newArgumentTableWithDescriptor:ad error:&err];
+                if (!a1 || !a2) { delete S; return fail("argument table creation failed"); }
+                const SplitKvBuffers& b = S->part[h];
+                [a1 setResource:S->qview[p][h].gpuResourceID atBufferIndex:0];
+                [a1 setResource:S->k[h].gpuResourceID atBufferIndex:1];
+                [a1 setResource:S->v[h].gpuResourceID atBufferIndex:2];
+                [a1 setAddress:b.partM.gpuAddress atIndex:3];
+                [a1 setAddress:b.partL.gpuAddress atIndex:4];
+                [a1 setResource:b.partO.gpuResourceID atBufferIndex:5];
+                [a1 setAddress:pB.gpuAddress atIndex:6];
+                [a1 setAddress:sB.gpuAddress atIndex:7];
+                [a2 setAddress:b.partM.gpuAddress atIndex:0];
+                [a2 setAddress:b.partL.gpuAddress atIndex:1];
+                [a2 setAddress:b.partOBuf.gpuAddress + b.partO.bufferOffset atIndex:2];
+                [a2 setAddress:S->qo[1 - p].gpuAddress + size_t(h) * S->G * D * 2 atIndex:3];
+                [a2 setAddress:rB.gpuAddress atIndex:4];
+                S->at_s1[p].push_back(a1);
+                S->at_red[p].push_back(a2);
+                [S->keep addObject:a1]; [S->keep addObject:a2];
+            }
+        }
+        [S->rs commit];
+        m4_session_upload_q(S, 0, S->q_init.data());
+        return S;
+    }
+    return fail("macOS 27 required");
+}
+
+int rt_metal4_splitkv_session_reset_q(M4SplitKvSession* S) {
+    if (!S) return -1;
+    if (@available(macOS 27.0, *)) {
+        m4_session_upload_q(S, 0, S->q_init.data());
+        S->last_n = 0;
+        return 0;
+    }
+    return -1;
+}
+
+int rt_metal4_splitkv_session_run(M4SplitKvSession* S, uint32_t n_calls, double* gpu_ms, char* err_buf, uint32_t err_cap) {
+    if (!S || n_calls == 0) return -1;
+    Metal4State& st = get_state();
+    if (@available(macOS 27.0, *)) {
+        @autoreleasepool {
+            // Each run starts from parity 0; chained runs therefore need an even n to keep
+            // the latest output there, which is not required for timing.
+            id<MTL4CommandBuffer> cb = [st.device newCommandBuffer];
+            [cb beginCommandBufferWithAllocator:st.alloc4];
+            [cb useResidencySet:S->rs];
+            id<MTL4ComputeCommandEncoder> enc = [cb computeCommandEncoder];
+            const MTLSize tpt1 = MTLSizeMake(st.pso_splitkv_s1.threadExecutionWidth, 1, 1);
+            const MTLSize tg1 = MTLSizeMake(S->num_splits, (S->G + 15) / 16, 1);
+            for (uint32_t i = 0; i < n_calls; ++i) {
+                const uint32_t p = i & 1u;
+                if (i > 0) {
+                    [enc barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                                 visibilityOptions:MTL4VisibilityOptionDevice];
+                }
+                [enc setComputePipelineState:st.pso_splitkv_s1];
+                for (uint32_t h = 0; h < S->Hkv; ++h) {  // heads are independent: no barrier between
+                    [enc setArgumentTable:S->at_s1[p][h]];
+                    [enc dispatchThreadgroups:tg1 threadsPerThreadgroup:tpt1];
+                }
+                [enc barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                             visibilityOptions:MTL4VisibilityOptionDevice];
+                [enc setComputePipelineState:st.pso_splitkv_red];
+                for (uint32_t h = 0; h < S->Hkv; ++h) {
+                    [enc setArgumentTable:S->at_red[p][h]];
+                    [enc dispatchThreadgroups:MTLSizeMake(S->G, 1, 1) threadsPerThreadgroup:MTLSizeMake(S->D, 1, 1)];
+                }
+            }
+            [enc endEncoding];
+            [cb endCommandBuffer];
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            __block NSError* gpu_err = nil;
+            __block double span = 0.0;
+            MTL4CommitOptions* co = [[MTL4CommitOptions alloc] init];
+            [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
+                gpu_err = fb.error;
+                span = (fb.GPUEndTime - fb.GPUStartTime) * 1e3;
+                dispatch_semaphore_signal(sem);
+            }];
+            id<MTL4CommandBuffer> bufs[1] = {cb};
+            [st.queue4 commit:bufs count:1 options:co];
+            if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, int64_t(60e9)))) {
+                if (err_buf && err_cap) std::snprintf(err_buf, err_cap, "GPU timeout");
+                return -2;
+            }
+            [st.alloc4 reset];
+            if (gpu_err) {
+                if (err_buf && err_cap) std::snprintf(err_buf, err_cap, "%s", [[gpu_err localizedDescription] UTF8String]);
+                return -3;
+            }
+            if (gpu_ms) *gpu_ms = span;
+            S->last_n = n_calls;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int rt_metal4_splitkv_session_read(M4SplitKvSession* S, uint16_t* out_bf16) {
+    if (!S || S->last_n == 0) return -1;
+    if (@available(macOS 27.0, *)) {
+        std::memcpy(out_bf16, S->qo[S->last_n & 1u].contents, size_t(S->Hq) * S->D * 2);
+        return 0;
+    }
+    return -1;
+}
+
+void rt_metal4_splitkv_session_destroy(M4SplitKvSession* S) { delete S; }
+
 int rt_metal4_verify_parity(char* report_buf, uint32_t report_cap) {
     Metal4State& st = get_state();
     if (!st.caps.supported) {
