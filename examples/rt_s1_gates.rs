@@ -3,6 +3,8 @@
 //!   rt_s1_gates long-prompts <ckpt> <preprints_dir>  -> evidence/rt-s1/prompts_long.json (LC8k, LC32k; then fixed)
 //!   rt_s1_gates trace <ckpt> <label> <short|long>    -> evidence/rt-s1/<label>/trace.json
 //!   rt_s1_gates compare <a> <b>                      -> bitwise comparison of two traces (E-ID verdict)
+//!   RT_MLX_PROFILE=1 rt_s1_gates timing <ckpt> <LC8k|LC32k>  -> one sequence: chunked prefill + 16 decode
+//!                                                     steps; RT_PROFILE lines on stderr (gate T, H-S1b)
 //!
 //! Arms are selected by environment per process: arm B = RT_MLX_PAGED_METAL unset, arm S1 =
 //! RT_MLX_PAGED_METAL=1. A trace runs each prompt in its own sequence: chunked prefill (2048-token
@@ -180,6 +182,31 @@ async fn trace(dir: &Path, label: &str, which: &str) -> Res<()> {
     Ok(())
 }
 
+/// Gate T engine workload (H-S1b): one prompt, chunked prefill, 16 greedy decode steps, no logits
+/// emitted. Step timings come from the executor's RT_PROFILE lines; run_s1_timing.sh alternates arms
+/// across processes and applies the environment gate.
+async fn timing(dir: &Path, id: &str) -> Res<()> {
+    let (prompts, _) = prompt_set("long")?;
+    let ids = prompts.iter().find(|(p, _)| p == id).ok_or("prompt id")?.1.clone();
+    let (e, model) = engine(dir, ((ids.len() + 64) / 16 + 8) as u32)?;
+    let mut d = Direct::new(&e, &model);
+    let mut s = d.open(4242)?;
+    let mut next = Vec::new();
+    let chunks: Vec<Vec<u32>> = ids.chunks(PREFILL_CHUNK).map(|c| c.to_vec()).collect();
+    for c in chunks {
+        let r = d.step(&mut [&mut s], &[c], false).await?;
+        next = r.tokens[0].clone();
+    }
+    eprintln!("RT_S1_TIMING_DECODE_BEGIN id={id} ctx={}", ids.len());
+    for _ in 0..16 {
+        let r = d.step(&mut [&mut s], &[next.clone()], false).await?;
+        next = r.tokens[0].clone();
+    }
+    eprintln!("RT_S1_TIMING_DECODE_END id={id}");
+    d.close(s)?;
+    Ok(())
+}
+
 fn compare(a: &str, b: &str) -> Res<()> {
     let read = |l: &str| -> Res<Value> { Ok(serde_json::from_str(&std::fs::read_to_string(Path::new(EV).join(l).join("trace.json"))?)?) };
     let (ta, tb) = (read(a)?, read(b)?);
@@ -217,7 +244,8 @@ async fn main() {
         (Some("long-prompts"), Some(d), Some(p), _) => long_prompts(Path::new(d), Path::new(p)),
         (Some("trace"), Some(d), Some(l), Some(w)) => trace(Path::new(d), l, w).await,
         (Some("compare"), Some(a), Some(b), _) => compare(a, b),
-        _ => Err("usage: rt_s1_gates (long-prompts <ckpt> <preprints_dir> | trace <ckpt> <label> <short|long> | compare <a> <b>)".into()),
+        (Some("timing"), Some(d), Some(id), _) => timing(Path::new(d), id).await,
+        _ => Err("usage: rt_s1_gates (long-prompts <ckpt> <preprints_dir> | trace <ckpt> <label> <short|long> | compare <a> <b> | timing <ckpt> <LC8k|LC32k>)".into()),
     };
     if let Err(e) = r {
         eprintln!("error: {e}");
