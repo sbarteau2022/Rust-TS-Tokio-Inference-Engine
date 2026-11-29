@@ -1,7 +1,7 @@
 ---
 title: "S1: paged split-K decode attention without per-step K/V copies"
 document_type: design
-version: 0.1.0
+version: 0.2.0
 date: 2026-11-29
 author: "Claude for Stewart Barteau"
 status: "PROPOSED. Approach approved as owner decision D7 (split-K paged decode kernel, identical greedy plus NRMSE ≤ 2e-3, retire old Arm C). Nothing in this document is implemented."
@@ -111,3 +111,29 @@ Main may differ from the vendored 0.32.5. The selection is therefore **verified 
 - **Selection drift between MLX versions.** Mitigation: U-BIT runs in CI with the vendored MLX. An MLX bump re-runs it.
 - **Paged address arithmetic costs ALU per token.** Mitigation: hoist page lookup per 16-token run (P = page_tokens). Measured in T.
 - **Bitwise equality may be blocked by an MLX detail** not visible in the header (for example a function constant). Mitigation: U-BIT finds it immediately. The D7 floor exists for that case, through an amendment only.
+
+
+# 7. S1V: paged verify for 5–16 query rows (version 0.2.0, 2026-11-29)
+
+**Problem.** S1 covers decode and short verify only where MLX itself uses its vector kernels (L ≤ 8 and L·gqa ≤ 32). On Qwen3.6Cyber (gqa 8) that is L ≤ 4. Speculative verify with the DFlash2 drafter needs L = 9 (8 drafts plus the bonus row).
+
+For 5 ≤ L ≤ 16 the engine keeps Arm B: it gathers the pages and concatenates them, then MLX runs unfused attention (materialised scores, softmax, matmul). So verify steps still pay the per-step K/V copy that S1 removed for decode.
+
+**Approach.** Split the L query rows into consecutive groups of at most g = min(8, ⌊32 / gqa⌋) rows: 4 rows for gqa 8, so L = 9 becomes groups [0,4), [4,8), [8,9).
+
+Group [r0, r1) is the sub-problem "rows r0..r1−1 attend causally to keys [0, ctx + r1)". This is the same problem MLX would solve with its vector kernel if asked for exactly those rows. S1V runs it with the S1 paged kernel:
+- new-token stride n_new = r1;
+- N = ctx + r1;
+- kernel and `blocks` chosen by the S1 selector for (N, L = r1 − r0).
+
+The group outputs are concatenated in row order. Each group reads the context K/V once, so a verify step reads it ⌈L/g⌉ times (3 times for L = 9), with no gather or concatenate.
+
+**Kernel change.** The S1 kernels already take the query-row count from the grid. The new-token stride (meta[6]) becomes `n_new`, which is the key count beyond `ctx`, and `N = ctx + n_new`. For S1 calls n_new = L, so the S1 arithmetic is unchanged and U-BIT is re-run to show it.
+
+**Exactness.**
+- Each group's output is bitwise equal to `mx::fast::scaled_dot_product_attention` on that group's sub-problem laid out contiguously. This is the same claim as U-BIT, applied per group.
+- S1V is *not* bitwise equal to Arm B for 5 ≤ L ≤ 16, because MLX's unfused path rounds the materialised scores differently. That is the D7 floor case: identical greedy tokens plus final-logit NRMSE ≤ 2e-3, preregistered as amendment A2 with the new arm ID S1V.
+
+**Selection.** S1V is opt-in through `RT_MLX_PAGED_VERIFY=1` (together with `RT_MLX_PAGED_METAL=1`). It applies only where S1 is unsupported and 5 ≤ L ≤ 16, so S1's frozen behaviour does not change.
+
+**Out of scope.** Prefill chunks (L > 16, MLX steel or NAX attention) keep the gather path. The kernel-level harness sizes their copy share as an exploratory measurement.

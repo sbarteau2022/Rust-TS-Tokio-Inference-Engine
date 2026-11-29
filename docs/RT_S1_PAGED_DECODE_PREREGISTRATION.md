@@ -91,3 +91,26 @@ Unchanged: the gate thresholds (AC power, 1-minute load average < 3.0, no proces
 arms, the prompts, 16 decode steps x 5 repeats per arm, alternated arm order, the statistics, H-S1a and
 H-S1b. The wait time before each process is written to the receipt.
 
+
+# Amendment A2 — 2026-11-29: new arm S1V (paged verify, 5–16 query rows), owner-directed
+
+The owner directed that the KV kernel work be finished, benchmarked and proved today. S1's frozen scope (L ≤ 8 and L·gqa ≤ 32) leaves speculative verify (L = 9 for the DFlash2 drafter) on the gather path. This amendment adds a new arm. **It changes nothing in S1's arms, gates or decision rule.**
+
+**Arm S1V** (`RT_MLX_PAGED_METAL=1 RT_MLX_PAGED_VERIFY=1`) runs verify steps with 5 ≤ L ≤ 16 as causal row groups of at most ⌊32/gqa⌋ rows, through the S1 paged kernel. It is specified in design §7 (version 0.2.0). All other steps behave exactly as in S1.
+
+**Gates for S1V:**
+- **U-V (unit).**
+  - Each row group's output must be bitwise equal to `mx::fast::scaled_dot_product_attention` on that group's contiguous sub-problem. The grid is ctx ∈ {15, 1023, 4096, 8193, 32768}, L ∈ {5, 8, 9, 16}, with shuffled pages.
+  - The full S1V output against MLX SDPA on the full L-row problem is reported as NRMSE, with no bound at unit level.
+  - U-BIT (S1) is re-run after the kernel change and must still pass 276/276.
+- **E-V (engine; LIVE-MEASURED).**
+  - Prompts: P5, P5x20, LC8k, LC32k.
+  - Drafts are taken from arm B's frozen greedy trace in `evidence/rt-s1/B_short` and `evidence/rt-s1/B_long`. Scenario *accept* uses the next D trace tokens. Scenario *reject* uses the same tokens with draft index 2 replaced by token id 0, or by 1 when the trace token is 0.
+  - D ∈ {4, 8} (L = 5 and 9), with fresh engines per arm. Each scenario runs up to 4 verify steps, or as many as the reference trace supplies drafts for. Drafts are indexed by position in the reference sequence, so both arms receive identical drafts.
+  - Pass: for every step, arms B and S1V produce identical tokens and identical `accepted_drafts`, and the final-row logits' NRMSE (B as reference) is ≤ 2e-3.
+- **T-V (timing; LIVE-MEASURED, environment gate plus A1).**
+  - Verify step wall time at D = 8 on LC8k and LC32k: 16 verify steps × 5 repeats per arm, arm order alternated across processes.
+  - Timing drafts are 8 copies of the step's query token. That is deterministic and identical in both arms, and it usually rejects at index 0, so every step pays the same GDN rollback in both arms. Step time is the sum of the RT_PROFILE phases.
+  - **H-S1V:** S1V median < B median on both prompts. Falsified if S1V is not lower on either.
+
+**Decision rule.** S1V is enabled by default for verify steps only if U-V, E-V and H-S1V all pass. Otherwise it stays opt-in and the result is recorded.
