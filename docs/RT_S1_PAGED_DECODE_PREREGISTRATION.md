@@ -75,3 +75,19 @@ S1 becomes the engine default only if U-BIT, E-ID and H-S1b all pass. If H-S1a f
 # Changelog
 
 1.0.0 — 2026-11-29 — Frozen before any S1 code was written. The admitted evidence for the problem is run 20261129T212719Z.
+
+# Amendment A1 — 2026-11-29: wait for a quiet machine before each process (owner-approved)
+
+Reason: attempt 20261129T223307Z (ledger only, INCOMPLETE + ENV-INVALID) crossed the load gate once
+(loadavg1 3.01) while its 20 model processes ran back to back. A crash-looping LaunchAgent
+(`com.stewartbarteau.qwen36-8001`, now unloaded by the owner) was also running then.
+
+Change (procedure only, gate T engine level): before each process starts, the harness polls every 10 s
+until the environment gate holds, up to 600 s. The run then starts and the gate is checked and recorded at
+start and end exactly as frozen. If the wait cap is reached the start check is recorded as failing and the
+run is ENV-INVALID.
+
+Unchanged: the gate thresholds (AC power, 1-minute load average < 3.0, no process above 50% CPU), the
+arms, the prompts, 16 decode steps x 5 repeats per arm, alternated arm order, the statistics, H-S1a and
+H-S1b. The wait time before each process is written to the receipt.
+

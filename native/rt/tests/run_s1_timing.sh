@@ -5,7 +5,8 @@
 # processes (one engine per process). Step time = sum of the RT_PROFILE phases
 # (gather + read_state + build + eval + writeback + sample) for L=1 steps.
 # Environment gate (AC, load < 3, no process > 50% CPU) checked before and after
-# every process; any failure makes the run ENV-INVALID.
+# every process; any failure makes the run ENV-INVALID. Amendment A1: before each
+# process the script waits (poll 10 s, cap 600 s) for the gate to hold.
 #
 # Usage: native/rt/tests/run_s1_timing.sh [ckpt]   (default ~/models/Qwen3.6Cyber)
 set -euo pipefail
@@ -44,6 +45,10 @@ for prompt in LC8k LC32k; do
     for rep in 1 2 3 4 5; do
         if [ $((rep % 2)) -eq 1 ]; then order="B S1"; else order="S1 B"; fi
         for arm in $order; do
+            # Amendment A1: wait (poll 10 s, cap 600 s) for the gate to hold before starting.
+            waited=0
+            until env_ok || [ $waited -ge 600 ]; do sleep 10; waited=$((waited + 10)); done
+            printf '{"a1_wait_s":%d,"phase":"start %s rep%d %s"}\n' "$waited" "$prompt" "$rep" "$arm" >> "$RECEIPT"
             env_json "start $prompt rep$rep $arm" >> "$RECEIPT"
             env_ok || valid=false
             log="$LOGDIR/${prompt}_rep${rep}_${arm}.log"
