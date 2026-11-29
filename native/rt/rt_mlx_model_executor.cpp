@@ -584,6 +584,7 @@ private:
         auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         const auto t_start = clk::now();
         double gather_ms = 0.0, state_ms = 0.0;
+        uint32_t attn_paged = 0, attn_gather = 0, attn_foscar = 0;  // per-step attention mode counts
         uint64_t bytes_in = 0, bytes_out = 0;
 
         if (kv_mode_foscar_qdot_ && foscar_kv_.size() != layout_.slots.size()) {
@@ -674,6 +675,9 @@ private:
                     pv.emplace(mx::slice(gathered, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_));
                     gather_ms += ms(tg, clk::now());
                 }
+                if (foscar_layer) ++attn_foscar;
+                else if (paged_layer) ++attn_paged;
+                else ++attn_gather;
                 mx::array nk = h, nv = h;
                 r = attention(h, li, ctx, pk, pv, paged_layer ? &pages.device_array() : nullptr,
                               foscar_layer ? &foscar_kv_[slot] : nullptr,
@@ -892,10 +896,12 @@ private:
             const auto t_end = clk::now();
             std::fprintf(stderr,
                          "RT_PROFILE seq=%llu ctx=%u L=%u gather_kv_ms=%.3f read_state_ms=%.3f build_ms=%.3f "
-                         "eval_ms=%.3f writeback_ms=%.3f sample_ms=%.3f host_bytes_in=%llu host_bytes_out=%llu\n",
+                         "eval_ms=%.3f writeback_ms=%.3f sample_ms=%.3f host_bytes_in=%llu host_bytes_out=%llu "
+                         "attn_paged=%u attn_gather=%u attn_foscar=%u\n",
                          (unsigned long long)s.seq_id, ctx, L, gather_ms, state_ms,
                          ms(t_start, t_built) - gather_ms - state_ms, ms(t_built, t_evaled), ms(t_evaled, t_written),
-                         ms(t_written, t_end), (unsigned long long)bytes_in, (unsigned long long)bytes_out);
+                         ms(t_written, t_end), (unsigned long long)bytes_in, (unsigned long long)bytes_out, attn_paged,
+                         attn_gather, attn_foscar);
         }
     }
 

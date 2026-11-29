@@ -1,0 +1,24 @@
+{
+  "a": "B_long",
+  "arms": [
+    "",
+    "1"
+  ],
+  "b": "S1_long",
+  "gate": "E-ID",
+  "pass": true,
+  "prompts": [
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "LC8k",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "LC32k",
+      "pass": true
+    }
+  ]
+}

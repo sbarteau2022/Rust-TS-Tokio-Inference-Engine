@@ -1,0 +1,72 @@
+{
+  "a": "B_short",
+  "arms": [
+    "",
+    "1"
+  ],
+  "b": "S1_short",
+  "gate": "E-ID",
+  "pass": true,
+  "prompts": [
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P1",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P2",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P3",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P4",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P5",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P6",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P7",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P8",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P5x5",
+      "pass": true
+    },
+    {
+      "first_logit_divergence_step": null,
+      "first_token_divergence_step": null,
+      "id": "P5x20",
+      "pass": true
+    }
+  ]
+}

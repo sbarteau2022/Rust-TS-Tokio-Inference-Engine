@@ -1,0 +1,258 @@
+{
+  "RT_MLX_PAGED_METAL": "1",
+  "label": "S1_long",
+  "prefill_chunk": 2048,
+  "prompts": [
+    {
+      "id": "LC8k",
+      "prompt_ids_sha256": "5b8807e094009a86ed167e2a0c3422a1167180c99a1e25f3e6f1af05b4e76ea1",
+      "steps": [
+        {
+          "kind": "prefill",
+          "logits_sha256": "b859b7238848fd16f5a8ff21bbde1303c7b17fafe65ba15ea200be5d4ed4bb3e",
+          "tokens": [
+            11
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "ec3357bd7c2068f78f8c7cf095222aaf288535923ee0f6c4c748a341063e9c9b",
+          "tokens": [
+            567
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "ad8742590015ac298026cef95a309dc9ed85ef07024f54b00d39fade92c31368",
+          "tokens": [
+            14989
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "c2cc73795c70bab08e907dc4e6e0d2f009a1c397b9349ecff2291abb278c1903",
+          "tokens": [
+            414
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "088a5d66f1f4aafae8baf0f94195e6c42e442808af66723fa038e725535315d5",
+          "tokens": [
+            65205
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "222edb386eaab39913c45be21fa858b9dde43d9223155edc2f579ac19e4c0690",
+          "tokens": [
+            3808
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "0f1b910eb94582bcc9aa67bada1852fbb32df8b1b45d1c0b546dc40a39ffa9a5",
+          "tokens": [
+            2107
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "fd9b3b552b0bc17982a02a5fe516c7ae4f4212d3c1360fafae00bb2b87179581",
+          "tokens": [
+            25331
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "c464560ee6c0aff9958943a08294dbdf2487cae47b10e395dd7818826f73ecf6",
+          "tokens": [
+            59929
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "250cc84b57c6363a96239c31cb6ff8ce5ec64f4c5284e2913a375c08a0ea8450",
+          "tokens": [
+            321
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "8aa16b37b6cefd96e01ed3b34a4b509d83ec16143950cd13f0b6d5c6bb300992",
+          "tokens": [
+            5492
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "99db3e583e5fa5ba5d0c269c629244bb1bdec67f66054d6ad1127ae3c92b7fbe",
+          "tokens": [
+            12563
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "a042912322dd26bd021e98e6d199f3ffdac26b8f546bae31a4fc004a12c6e58c",
+          "tokens": [
+            2767
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "92a381d5e3ff909c00cec9a6d3a4ee55481edff55d4eff0afe4f44d494d1a9d4",
+          "tokens": [
+            198
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "22932602a493de4af857f0ab9ed1ddee73ba63049dfff0e216645b388addbf91",
+          "tokens": [
+            34608
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "2551127182a9833c2cd5277bc01b46a2b58fb789b4e65477741022a4b9d53ff3",
+          "tokens": [
+            1320
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "e5aef17e82eadf520d6aff4b372e96b1216df55180dcc3b07e7ea6e41215cad3",
+          "tokens": [
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LC32k",
+      "prompt_ids_sha256": "39f9ef01297c6e281013d845a3bf1478ce373ddea93c332e1ef829defdf2e486",
+      "steps": [
+        {
+          "kind": "prefill",
+          "logits_sha256": "ae53b030840d63839fbbd8a7946fa26053555b309127164b38bf7da31e84cabd",
+          "tokens": [
+            264
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "e354cd3f180be223a3ac962f3422474453794b12d9e1c5a401eba88e96e52471",
+          "tokens": [
+            1622
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "4c779c7cd11289dd90fed2c6719afb15451286f6cb814c2801fabbf8a405ef4d",
+          "tokens": [
+            13
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "fc83e304c5ec3bbdb9f30a22c55f141ab91aafc0c5c8c165df5862125a59aee0",
+          "tokens": [
+            198
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "d920dad3459035d428d1b4fd7c4a20d6bebaa2225a66c0ab5d5fd7c9caf31ace",
+          "tokens": [
+            1860
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "cac0318ed711d1f04acf80938d9ef5db239811ad80cb27ba89131ad0c16ea65d",
+          "tokens": [
+            1844
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "0cbe94d46aa587ebe22ac4e1c0151b1c333f4636b6fc00014a429b949f727c80",
+          "tokens": [
+            314
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "ea66cd78564256080e0812db8ea41f1c51eab0db26ecddbddbcc3098f6c73346",
+          "tokens": [
+            387
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "3b0a902c479ad4b8b1667e0845cb53dc7a21f6b723374d8bbf6ff55bfc515b38",
+          "tokens": [
+            3173
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "1da4956a2139517e961f2e22dc0ec6c5f4a579b758a09add959ab27f6300aca7",
+          "tokens": [
+            66983
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "3d98fe6c38d0a32da87856e257474c47f17bd2f557904b14c26a39378dd2f3db",
+          "tokens": [
+            11
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "f71edd25d8bd6420918eee3ffd81760672e38b21f1549c6ea80b36f91dc6cdb3",
+          "tokens": [
+            567
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "2e20abdd196764287a0d2d35749ae5b02db78e95a72de63ca6a5287290305c51",
+          "tokens": [
+            1870
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "7c9dcb61d6cf5bef924e1ee557c374dda978f88f210269e6dc9bbb520dbbef2e",
+          "tokens": [
+            343
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "a7cedf0756ba7e6b889389750c39d9420a09ae7e37daacd0c295a5a6cf580a62",
+          "tokens": [
+            3950
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "edcb979ec7bffbcaf3d47c970c8cda113616ee31c6b50832675c47f3f2a6c8b1",
+          "tokens": [
+            44
+          ]
+        },
+        {
+          "kind": "decode",
+          "logits_sha256": "d5a735b1392207d03db0d905d1c3b7a1659c60b8fad1f2a8c1f96c2f3e8b48e7",
+          "tokens": [
+            11
+          ]
+        }
+      ]
+    }
+  ],
+  "set": "long"
+}
