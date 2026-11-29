@@ -78,3 +78,11 @@ B1 and single-mode results are reported without a hypothesis.
 # Changelog
 
 1.0.0 - 2026-11-29 - Frozen before the harness was written or any timing was taken.
+
+# Amendment A1 — 2026-11-29: owner-directed battery run
+
+Owner directive (2026-11-29, mains power outage): run the measurement now on battery to save battery
+time. Everything above stays frozen. A run started with `RT_BENCH_OWNER_OVERRIDE=battery` skips the
+environment gate, records the environment it ran in, and is labelled OWNER-OVERRIDE-EXPLORATORY. Such
+a run does not decide H1 and is not admitted to final comparisons; H1 is decided only by a later run
+that passes the gate. Method, shapes, arms, statistics and sanity gates are unchanged.

@@ -59,10 +59,16 @@ RECEIPT="$RECEIPT_DIR/$(date -u +%Y%m%dT%H%M%SZ).jsonl"
         "$(grep -E 'define MLX_VERSION_(MAJOR|MINOR|PATCH)' "$MLX_ROOT/include/mlx/version.h" | awk '{printf "%s.", $3}' | sed 's/\.$//')"
     env_json start
 } > "$RECEIPT"
+OVERRIDE=0
 if ! env_ok; then
-    echo '{"verdict":"ENV-INVALID","reason":"environment gate failed at start; no timing taken"}' >> "$RECEIPT"
-    cat "$RECEIPT"
-    exit 10
+    if [ "${RT_BENCH_OWNER_OVERRIDE:-}" = "battery" ]; then
+        OVERRIDE=1  # prereg amendment A1: owner-directed run, exploratory only
+        echo '{"override":"owner-directed (prereg A1): environment gate failed; results exploratory, not admitted"}' >> "$RECEIPT"
+    else
+        echo '{"verdict":"ENV-INVALID","reason":"environment gate failed at start; no timing taken"}' >> "$RECEIPT"
+        cat "$RECEIPT"
+        exit 10
+    fi
 fi
 set +e
 "$OUT_DIR/bench_m4_splitkv_vs_sdpa" >> "$RECEIPT"
@@ -71,6 +77,8 @@ set -e
 env_json end >> "$RECEIPT"
 if [ $rc -ne 0 ]; then
     echo "{\"verdict\":\"INVALID\",\"bench_exit\":$rc}" >> "$RECEIPT"
+elif [ $OVERRIDE -eq 1 ]; then
+    echo '{"verdict":"OWNER-OVERRIDE-EXPLORATORY","reason":"prereg A1; does not decide H1"}' >> "$RECEIPT"
 elif ! env_ok; then
     echo '{"verdict":"ENV-INVALID","reason":"environment gate failed at end"}' >> "$RECEIPT"
 else
