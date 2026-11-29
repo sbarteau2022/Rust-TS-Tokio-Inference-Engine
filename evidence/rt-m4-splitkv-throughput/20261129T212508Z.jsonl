@@ -1,0 +1,3 @@
+{"prereg":"docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md","prereg_sha256":"20a158dd8a1009a4b669db887ea53db7343b8c19c82324911380bd26befaa0fc","kernel_sha256":"43ebf892fb3c4d7259a103305bef5ed0dc6ef49a75c7b57195d4976775754523","bench_sha256":"278b2ca3764d7f4c49e1941c27331cec9ee7d48ee5912ea11db2f53c62587703","os":"27.2.1","hw":"Apple M5 Pro 48GB","mlx":"0.32.5"}
+{"env":{"phase":"start","ac_power":true,"loadavg1":2.14,"top_process_cpu":99.7,"utc":"2026-11-29T21:25:08Z"}}
+{"verdict":"ENV-INVALID","reason":"environment gate failed at start; no timing taken"}

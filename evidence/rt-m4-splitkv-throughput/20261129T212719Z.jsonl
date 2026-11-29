@@ -1,0 +1,55 @@
+{"prereg":"docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md","prereg_sha256":"20a158dd8a1009a4b669db887ea53db7343b8c19c82324911380bd26befaa0fc","kernel_sha256":"43ebf892fb3c4d7259a103305bef5ed0dc6ef49a75c7b57195d4976775754523","bench_sha256":"278b2ca3764d7f4c49e1941c27331cec9ee7d48ee5912ea11db2f53c62587703","os":"27.2.1","hw":"Apple M5 Pro 48GB","mlx":"0.32.5"}
+{"env":{"phase":"start","ac_power":true,"loadavg1":2.94,"top_process_cpu":24.6,"utc":"2026-11-29T21:27:19Z"}}
+  [PASS] matmul2d(int4+E8M0) max_err=0.000000 max|ref|=62.7500 (gpu=ok | gpu[0]=6.2500 ref[0]=6.2500 | gpu[0,0]=6.2500 ref=6.2500)
+  [PASS] moe_postfix(int4+E8M0) max_err=0 rel_err=0 max|ref|=5.745 exact_f32_err=0.015645 (gpu=ok)
+  [PASS] splitkv C1 M=16 D=128 ctx=192 splits=3 max_ulp_vs_mimic=0.00 exact_rel=0.00193 max|ref|=4.77 mean_top1_p=0.240 (gpu=ok)
+  [PASS] splitkv C2 M=16 D=128 ctx=150 splits=3 max_ulp_vs_mimic=0.00 exact_rel=0.00313 max|ref|=4.6 mean_top1_p=0.290 (gpu=ok)
+  [PASS] splitkv C3 M=8 D=256 ctx=1 splits=1 max_ulp_vs_mimic=0.00 exact_rel=0 max|ref|=7 mean_top1_p=1.000 (gpu=ok)
+  [PASS] splitkv C4 M=8 D=256 ctx=4100 splits=65 max_ulp_vs_mimic=0.00 exact_rel=0.00313 max|ref|=2.26 mean_top1_p=0.089 (gpu=ok)
+  [PASS] splitkv C5 M=12 D=128 ctx=200 splits=4 max_ulp_vs_mimic=0.00 exact_rel=0.00224 max|ref|=4.03 mean_top1_p=0.186 (gpu=ok)
+  [PASS] splitkv C6 M=40 D=128 ctx=333 splits=6 max_ulp_vs_mimic=0.00 exact_rel=0.00268 max|ref|=5.45 mean_top1_p=0.240 (gpu=ok)
+  [PASS] splitkv C7 M=16 D=96 ctx=130 splits=3 max_ulp_vs_mimic=0.00 exact_rel=0.00209 max|ref|=6.92 mean_top1_p=0.350 (gpu=ok)
+  [PASS] gdn_chunkwise_nax max_err=5.3551e-09 rel_err=4.76e-07 max|ref|=0.0112524 all-zero_err=0.0112524 (gpu=ok)
+{"schema":"rt-m4-splitkv-throughput-v1","smoke":false,"Hq":16,"Hkv":2,"D":256,"chain":32}
+{"ctx":512,"sanity":{"m4_vs_b0_rel":0.002439,"b1_vs_b0_maxdiff":0,"max_abs_b0":6.406,"valid":true}}
+{"ctx":512,"arm":"B0","mode":"single","n":200,"median_us":152.33,"p10_us":142.92,"p90_us":182.96,"kv_GBps_at_median":6.9}
+{"ctx":512,"arm":"B1","mode":"single","n":200,"median_us":169.42,"p10_us":158.58,"p90_us":196.33,"kv_GBps_at_median":6.2}
+{"ctx":512,"arm":"M4","mode":"single","n":200,"median_us":181.33,"p10_us":171.50,"p90_us":213.83,"kv_GBps_at_median":1.5}
+{"ctx":512,"arm":"B0","mode":"chain32","n":50,"median_us":19.87,"p10_us":19.49,"p90_us":21.20,"kv_GBps_at_median":52.8}
+{"ctx":512,"arm":"B1","mode":"chain32","n":50,"median_us":22.42,"p10_us":22.14,"p90_us":22.83,"kv_GBps_at_median":46.8}
+{"ctx":512,"arm":"M4","mode":"chain32","n":50,"median_us":41.17,"p10_us":40.37,"p90_us":42.38,"kv_GBps_at_median":6.8}
+{"ctx":512,"arm":"M4","mode":"chain32_gpu","n":50,"median_us":34.62,"p10_us":34.54,"p90_us":34.73,"kv_GBps_at_median":8.0}
+{"ctx":2048,"sanity":{"m4_vs_b0_rel":0.007692,"b1_vs_b0_maxdiff":0,"max_abs_b0":4.062,"valid":true}}
+{"ctx":2048,"arm":"B0","mode":"single","n":200,"median_us":184.54,"p10_us":164.25,"p90_us":214.50,"kv_GBps_at_median":22.7}
+{"ctx":2048,"arm":"B1","mode":"single","n":200,"median_us":220.50,"p10_us":198.67,"p90_us":260.46,"kv_GBps_at_median":19.0}
+{"ctx":2048,"arm":"M4","mode":"single","n":200,"median_us":208.29,"p10_us":186.83,"p90_us":255.00,"kv_GBps_at_median":5.3}
+{"ctx":2048,"arm":"B0","mode":"chain32","n":50,"median_us":34.47,"p10_us":32.88,"p90_us":39.87,"kv_GBps_at_median":121.7}
+{"ctx":2048,"arm":"B1","mode":"chain32","n":50,"median_us":56.02,"p10_us":53.70,"p90_us":63.71,"kv_GBps_at_median":74.9}
+{"ctx":2048,"arm":"M4","mode":"chain32","n":50,"median_us":53.02,"p10_us":49.87,"p90_us":56.54,"kv_GBps_at_median":21.0}
+{"ctx":2048,"arm":"M4","mode":"chain32_gpu","n":50,"median_us":46.82,"p10_us":43.89,"p90_us":49.61,"kv_GBps_at_median":23.8}
+{"ctx":8192,"sanity":{"m4_vs_b0_rel":0.006579,"b1_vs_b0_maxdiff":0,"max_abs_b0":2.375,"valid":true}}
+{"ctx":8192,"arm":"B0","mode":"single","n":200,"median_us":335.79,"p10_us":249.67,"p90_us":457.00,"kv_GBps_at_median":50.0}
+{"ctx":8192,"arm":"B1","mode":"single","n":200,"median_us":480.83,"p10_us":402.00,"p90_us":589.79,"kv_GBps_at_median":34.9}
+{"ctx":8192,"arm":"M4","mode":"single","n":200,"median_us":384.00,"p10_us":331.25,"p90_us":514.08,"kv_GBps_at_median":11.6}
+{"ctx":8192,"arm":"B0","mode":"chain32","n":50,"median_us":111.96,"p10_us":80.58,"p90_us":139.62,"kv_GBps_at_median":149.8}
+{"ctx":8192,"arm":"B1","mode":"chain32","n":50,"median_us":246.19,"p10_us":219.43,"p90_us":284.95,"kv_GBps_at_median":68.1}
+{"ctx":8192,"arm":"M4","mode":"chain32","n":50,"median_us":178.67,"p10_us":140.62,"p90_us":212.67,"kv_GBps_at_median":24.9}
+{"ctx":8192,"arm":"M4","mode":"chain32_gpu","n":50,"median_us":139.71,"p10_us":128.12,"p90_us":189.77,"kv_GBps_at_median":31.9}
+{"ctx":32768,"sanity":{"m4_vs_b0_rel":0.004237,"b1_vs_b0_maxdiff":0,"max_abs_b0":1.844,"valid":true}}
+{"ctx":32768,"arm":"B0","mode":"single","n":200,"median_us":564.12,"p10_us":500.17,"p90_us":865.21,"kv_GBps_at_median":119.0}
+{"ctx":32768,"arm":"B1","mode":"single","n":200,"median_us":1366.42,"p10_us":996.58,"p90_us":1677.29,"kv_GBps_at_median":49.1}
+{"ctx":32768,"arm":"M4","mode":"single","n":200,"median_us":1502.54,"p10_us":1322.75,"p90_us":1928.25,"kv_GBps_at_median":11.9}
+{"ctx":32768,"arm":"B0","mode":"chain32","n":50,"median_us":427.63,"p10_us":370.32,"p90_us":685.73,"kv_GBps_at_median":156.9}
+{"ctx":32768,"arm":"B1","mode":"chain32","n":50,"median_us":1148.85,"p10_us":834.68,"p90_us":1566.52,"kv_GBps_at_median":58.4}
+{"ctx":32768,"arm":"M4","mode":"chain32","n":50,"median_us":889.21,"p10_us":761.40,"p90_us":1153.42,"kv_GBps_at_median":20.0}
+{"ctx":32768,"arm":"M4","mode":"chain32_gpu","n":50,"median_us":881.06,"p10_us":754.38,"p90_us":1135.02,"kv_GBps_at_median":20.2}
+{"ctx":131072,"sanity":{"m4_vs_b0_rel":0.006536,"b1_vs_b0_maxdiff":0,"max_abs_b0":1.195,"valid":true}}
+{"ctx":131072,"arm":"B0","mode":"single","n":200,"median_us":1526.29,"p10_us":1394.29,"p90_us":2766.92,"kv_GBps_at_median":175.9}
+{"ctx":131072,"arm":"B1","mode":"single","n":200,"median_us":4394.79,"p10_us":3324.46,"p90_us":5464.96,"kv_GBps_at_median":61.1}
+{"ctx":131072,"arm":"M4","mode":"single","n":200,"median_us":4126.12,"p10_us":3503.42,"p90_us":5244.17,"kv_GBps_at_median":17.3}
+{"ctx":131072,"arm":"B0","mode":"chain32","n":50,"median_us":2301.68,"p10_us":1580.53,"p90_us":3091.44,"kv_GBps_at_median":116.6}
+{"ctx":131072,"arm":"B1","mode":"chain32","n":50,"median_us":5219.19,"p10_us":4500.18,"p90_us":5897.86,"kv_GBps_at_median":51.4}
+{"ctx":131072,"arm":"M4","mode":"chain32","n":50,"median_us":2177.73,"p10_us":2095.30,"p90_us":2594.82,"kv_GBps_at_median":32.7}
+{"ctx":131072,"arm":"M4","mode":"chain32_gpu","n":50,"median_us":2171.18,"p10_us":2086.76,"p90_us":2586.38,"kv_GBps_at_median":32.8}
+{"env":{"phase":"end","ac_power":true,"loadavg1":2.59,"top_process_cpu":26.0,"utc":"2026-11-29T21:27:48Z"}}
+{"verdict":"ADMITTED"}
