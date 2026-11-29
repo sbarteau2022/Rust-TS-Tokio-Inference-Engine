@@ -763,7 +763,8 @@ impl SchedulerCore {
             let Some(req) = self.waiting.front() else { break };
             let (hashes, hit_pages, hit_snap) = self.lookup(req);
             let hit_tokens = (hit_pages.len() as u32) * self.cfg.page_tokens;
-            let first_q = (req.prompt.len() as u32 - hit_tokens).min(self.cfg.prefill_chunk).max(1);
+            let eff_chunk = if self.cfg.has_recurrent { self.cfg.page_tokens } else { self.cfg.prefill_chunk };
+            let first_q = (req.prompt.len() as u32 - hit_tokens).min(eff_chunk).max(1);
             let need_pages = ((hit_tokens + first_q).div_ceil(self.cfg.page_tokens) as usize)
                 .saturating_sub(hit_pages.len());
             let need_snaps = if self.cfg.has_recurrent { 2 } else { 0 };
@@ -911,11 +912,15 @@ impl SchedulerCore {
                         budget - ctx_cost
                     };
                     let max_q = (avail / prefill_w).min(u64::from(u32::MAX)) as u32;
-                    let mut q = pending.min(self.cfg.prefill_chunk).min(max_q);
-                    if align && q < pending {
+                    let eff_chunk = if self.cfg.has_recurrent { self.cfg.page_tokens } else { self.cfg.prefill_chunk };
+                    let mut q = pending.min(eff_chunk).min(max_q);
+                    if align {
+                        // M1b: even the final prefill chunk is trimmed to the last
+                        // page boundary it crosses, so a boundary snapshot is
+                        // cached; the < page_tokens tail finishes next step.
                         let end = self.running[i].computed + q;
                         let aligned = end - end % pt;
-                        if aligned > self.running[i].computed {
+                        if aligned > self.running[i].computed && aligned < end {
                             q = aligned - self.running[i].computed;
                         }
                     }
@@ -1715,18 +1720,19 @@ mod tests {
             c.complete_step(p.plan_id(), &r).unwrap();
             c.check_conservation().unwrap();
         }
-        // chunks of 6 aligned down to whole pages (4, 8); the last chunk finishes
-        // the prompt (13) unaligned; then one decode step (14).
-        assert_eq!(ends, vec![4, 8, 13, 14]);
-        assert_eq!(c.cached_snapshot_count(), 2, "states at positions 4 and 8");
+        // M1b: every chunk that crosses a page boundary is trimmed to it, so the
+        // final 5-token tail (8..13) becomes 4 + 1 and its boundary (12) is
+        // cached; then the 1-token tail (13) finishes the prompt; then decode (14).
+        assert_eq!(ends, vec![4, 8, 12, 13, 14]);
+        assert_eq!(c.cached_snapshot_count(), 3, "states at positions 4, 8 and 12");
         let mut b = prompt.clone();
         b.push(99);
         c.submit(req(2, b, 1)).unwrap();
         let p = c.next_step().unwrap().unwrap();
         let s = p.seqs()[0];
-        // Blocks 0..2 are cached KV, but only blocks 0 and 1 end on a cached
-        // state, so a hybrid model can resume at 8, not 12.
-        assert_eq!(s.context_len, 8);
+        // M1b caches a boundary snapshot at 12, so a hybrid model resumes
+        // at 12 rather than 8.
+        assert_eq!(s.context_len, 12);
         assert_ne!(s.snapshot_in.generation, 0, "from a cached snapshot");
         assert_ne!(s.snapshot_out, s.snapshot_in);
     }
@@ -1749,9 +1755,9 @@ mod tests {
         c.submit(req(2, b, 1)).unwrap();
         let p = c.next_step().unwrap().unwrap();
         let s = p.seqs()[0];
-        assert_eq!(s.context_len, 8);
-        assert_eq!(s.snapshot_in, written[&8], "must resume from the state written after exactly 8 tokens");
-        assert_ne!(s.snapshot_in, written[&4]);
+        assert_eq!(s.context_len, 12);
+        assert_eq!(s.snapshot_in, written[&12], "must resume from the state written after exactly 12 tokens");
+        assert_ne!(s.snapshot_in, written[&8]);
     }
 
     #[test]
@@ -2424,5 +2430,32 @@ mod engine_gates {
         assert!(h.generate(request(2, vec![1, 2], 1, false)).await.is_ok());
         drop(h);
         task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn g5_prefix_reuse_exact_recurrent() {
+        let model = reference_test_model();
+        let engine = Arc::new(Engine::create(&model, &pool(64)).unwrap());
+        let cfg = sched_cfg(&model, 64);
+        let (h, task) = spawn(engine.clone(), cfg.clone(), Box::new(LruPolicy::new())).unwrap();
+        let prefix: Vec<u32> = (1..=20).collect();
+        let _ = h.generate(request(1, prefix.clone(), 1, false)).await.unwrap();
+        let mut p2 = prefix.clone();
+        p2.extend([100u32, 101, 102, 103, 104]);
+        let warm = h.generate(request(2, p2.clone(), 5, false)).await.unwrap();
+        drop(h);
+        task.await.unwrap().unwrap();
+
+        let engine2 = Arc::new(Engine::create(&model, &pool(64)).unwrap());
+        let (h2, task2) = spawn(engine2, cfg, Box::new(LruPolicy::new())).unwrap();
+        let cold = h2.generate(request(3, p2, 5, false)).await.unwrap();
+        drop(h2);
+        task2.await.unwrap().unwrap();
+
+        println!("warm tokens: {:?}", warm.tokens);
+        println!("cold tokens: {:?}", cold.tokens);
+        println!("warm prefix_hit: {}", warm.prefix_hit_tokens);
+        assert!(warm.prefix_hit_tokens >= 4, "prefix hit too small");
+        assert_eq!(warm.tokens, cold.tokens, "prefix reuse not exact");
     }
 }

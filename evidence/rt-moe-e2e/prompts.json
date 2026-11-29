@@ -1,6 +1,6 @@
 {
   "add_special_tokens": false,
-  "ids_sha256": "77471bd9f8870d72cd3a49852d045aacdd232334cd8326e34d34761f2ac212c9",
+  "ids_sha256": "ad536084578be1a64dd8df86b3ee6e3c53424b511dbbb3956f2c6886ff797837",
   "prompts": [
     {
       "id": "P1",
@@ -410,6 +410,195 @@
         198
       ],
       "text": "<|im_start|>user\nWrite a haiku about autumn.<|im_end|>\n<|im_start|>assistant\n"
+    },
+    {
+      "id": "P9",
+      "ids": [
+        760,
+        52132,
+        4065,
+        369,
+        279,
+        71594,
+        314,
+        279,
+        2691,
+        13
+      ],
+      "text": "The mitochondria is the powerhouse of the cell."
+    },
+    {
+      "id": "P10",
+      "ids": [
+        8556,
+        51184,
+        1393,
+        25,
+        560,
+        21,
+        19,
+        8,
+        1411,
+        560,
+        21,
+        19,
+        313,
+        413,
+        307,
+        2564,
+        220,
+        16,
+        313,
+        220,
+        16,
+        333,
+        745,
+        313,
+        307,
+        348,
+        51184,
+        1393,
+        12,
+        16,
+        8,
+        333,
+        333
+      ],
+      "text": "fn factorial(n: u64) -> u64 { if n <= 1 { 1 } else { n * factorial(n-1) } }"
+    },
+    {
+      "id": "P11",
+      "ids": [
+        814,
+        20139,
+        279,
+        9826,
+        314,
+        1303,
+        41979,
+        303,
+        799,
+        13901,
+        13
+      ],
+      "text": "Explain the theory of relativity in one paragraph."
+    },
+    {
+      "id": "P12",
+      "ids": [
+        17,
+        11,
+        220,
+        19,
+        11,
+        220,
+        23,
+        11,
+        220,
+        16,
+        21,
+        11,
+        220,
+        18,
+        17,
+        11,
+        220,
+        21,
+        19,
+        11,
+        220,
+        16,
+        17,
+        23,
+        11,
+        220,
+        17,
+        20,
+        21,
+        11,
+        220,
+        20,
+        16,
+        17,
+        11,
+        220,
+        16,
+        15,
+        17,
+        19,
+        13
+      ],
+      "text": "2, 4, 8, 16, 32, 64, 128, 256, 512, 1024."
+    },
+    {
+      "id": "P13",
+      "ids": [
+        26583,
+        310,
+        14712,
+        25,
+        7441,
+        6353,
+        11,
+        1204,
+        513,
+        488,
+        30
+      ],
+      "text": "Translate to Spanish: Good morning, how are you?"
+    },
+    {
+      "id": "P14",
+      "ids": [
+        7734,
+        264,
+        6185,
+        36974,
+        883,
+        279,
+        17415,
+        13
+      ],
+      "text": "Write a haiku about the ocean."
+    },
+    {
+      "id": "P15",
+      "ids": [
+        3710,
+        369,
+        220,
+        22,
+        2942,
+        220,
+        23,
+        30,
+        3437,
+        369,
+        220,
+        16,
+        17,
+        2942,
+        220,
+        16,
+        17,
+        30
+      ],
+      "text": "What is 7 times 8? What is 12 times 12?"
+    },
+    {
+      "id": "P16",
+      "ids": [
+        49,
+        575,
+        27028,
+        795,
+        19963,
+        506,
+        18612,
+        854,
+        13
+      ],
+      "text": "Rust prevents data races at compile time."
     }
   ],
   "tokenizer": "/Users/stewartbarteau/models/Qwen3.6Cyber/tokenizer.json"

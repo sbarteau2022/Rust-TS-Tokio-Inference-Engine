@@ -104,17 +104,63 @@
 //!   }
 
 pub mod abi;
+pub mod active_inference;
 pub mod ctx_trie;
 pub mod determinism;
 pub mod discover;
 #[cfg(feature = "rt-engine")]
 pub mod engine;
+pub mod georesolver;
 pub mod pages;
 pub mod plan;
 pub mod policy;
 pub mod scheduler;
 #[cfg(feature = "rt-stores")]
 pub mod store;
+
+#[cfg(feature = "rt-mlx")]
+pub mod metal4 {
+    use std::ffi::CStr;
+
+    extern "C" {
+        fn rt_m4_ffi_probe(err_buf: *mut std::os::raw::c_char, err_cap: u32) -> i32;
+        fn rt_m4_ffi_bench_int4_matmul(M: u32, N: u32, K: u32, block_k: u32) -> f64;
+        fn rt_m4_ffi_bench_moe_postfix(M: u32, H: u32, I: u32, block_k: u32) -> f64;
+        fn rt_m4_ffi_bench_splitkv(M_gqa: u32, ctx: u32, D: u32, block_k: u32, minkowski_4d: i32) -> f64;
+        fn rt_m4_ffi_bench_gdn_chunkwise(C: u32, Dk: u32, Dv: u32) -> f64;
+        fn rt_m4_ffi_verify_parity(report_buf: *mut std::os::raw::c_char, report_cap: u32) -> i32;
+    }
+
+    pub fn probe() -> (bool, String) {
+        let mut err = vec![0i8; 256];
+        let ok = unsafe { rt_m4_ffi_probe(err.as_mut_ptr(), err.len() as u32) };
+        let msg = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned();
+        (ok != 0, msg)
+    }
+
+    pub fn bench_int4_matmul(m: u32, n: u32, k: u32, block_k: u32) -> f64 {
+        unsafe { rt_m4_ffi_bench_int4_matmul(m, n, k, block_k) }
+    }
+
+    pub fn bench_moe_postfix(m: u32, h: u32, i: u32, block_k: u32) -> f64 {
+        unsafe { rt_m4_ffi_bench_moe_postfix(m, h, i, block_k) }
+    }
+
+    pub fn bench_splitkv(m_gqa: u32, ctx: u32, d: u32, block_k: u32, minkowski_4d: bool) -> f64 {
+        unsafe { rt_m4_ffi_bench_splitkv(m_gqa, ctx, d, block_k, if minkowski_4d { 1 } else { 0 }) }
+    }
+
+    pub fn bench_gdn_chunkwise(c: u32, dk: u32, dv: u32) -> f64 {
+        unsafe { rt_m4_ffi_bench_gdn_chunkwise(c, dk, dv) }
+    }
+
+    pub fn verify_parity() -> (bool, String) {
+        let mut buf = vec![0i8; 8192];
+        let ok = unsafe { rt_m4_ffi_verify_parity(buf.as_mut_ptr(), buf.len() as u32) };
+        let msg = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned();
+        (ok != 0, msg)
+    }
+}
 
 #[cfg(test)]
 mod tests;

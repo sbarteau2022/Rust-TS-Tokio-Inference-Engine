@@ -49,6 +49,16 @@ def main() -> None:
         raw = f32_bytes(logits)
         (out_dir / f"{p['id']}.logits.f32").write_bytes(raw)
 
+        # Chunk-7 variability: one-shot vs 7-token chunked prefill
+        cache_c = make_prompt_cache(model)
+        lg_c = None
+        for i in range(0, len(ids), 7):
+            chunk = ids[i:i+7]
+            lg_c = model(mx.array([chunk]), cache=cache_c)[0, -1].astype(mx.float32)
+            mx.eval(lg_c)
+        diff = mx.array(lg_c) - logits
+        chunk7_nrmse = float(mx.sqrt(mx.sum(diff * diff)).item() / (mx.sqrt(mx.sum(logits * logits)).item() + 1e-12))
+
         cache = make_prompt_cache(model)
         lg = model(mx.array([ids]), cache=cache)[0, -1].astype(mx.float32)
         tokens, margins = [], []
@@ -65,6 +75,7 @@ def main() -> None:
             "argmax": int(mx.argmax(logits).item()),
             "greedy_tokens": tokens,
             "greedy_top2_margins": margins,
+            "chunk7_nrmse": chunk7_nrmse,
         })
         print(p["id"], len(ids), "argmax", results[-1]["argmax"], "greedy", tokens[:8], flush=True)
     (out_dir / "reference.json").write_text(json.dumps({

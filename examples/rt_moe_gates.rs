@@ -30,6 +30,15 @@ const PAGE_TOKENS: u32 = 16;
 const P2: &str = "def fibonacci(n):\n    \"\"\"Return the n-th Fibonacci number.\"\"\"\n";
 const P3: &str = "Explain in one sentence why the sky is blue.";
 const P4: &str = "Rust's ownership model gives every value a single owner. When the owner goes out of scope the value is dropped, and borrowing lets other code read or mutate it for a bounded lifetime without taking ownership. The borrow checker enforces these rules at compile time, which removes whole classes of memory errors such as use-after-free and data races, at the cost of a steeper learning curve for programmers coming from garbage-collected languages.";
+const P9: &str = "The mitochondria is the powerhouse of the cell.";
+const P10: &str = "fn factorial(n: u64) -> u64 { if n <= 1 { 1 } else { n * factorial(n-1) } }";
+const P11: &str = "Explain the theory of relativity in one paragraph.";
+const P12: &str = "2, 4, 8, 16, 32, 64, 128, 256, 512, 1024.";
+const P13: &str = "Translate to Spanish: Good morning, how are you?";
+const P14: &str = "Write a haiku about the ocean.";
+const P15: &str = "What is 7 times 8? What is 12 times 12?";
+const P16: &str = "Rust prevents data races at compile time.";
+
 const SUMMARIZE: &str = "\n\nSummarize the above.";
 
 /// The frozen prompt texts (section 4 table), in order.
@@ -43,6 +52,19 @@ fn prompt_texts() -> Vec<(&'static str, String)> {
         ("P6", "1, 2, 3, 4, 5,".to_string()),
         ("P7", "Bonjour, je m'appelle Claude. 日本語も少し話せます。".to_string()),
         ("P8", "<|im_start|>user\nWrite a haiku about autumn.<|im_end|>\n<|im_start|>assistant\n".to_string()),
+    ]
+}
+
+fn prompt_texts_a1() -> Vec<(&'static str, String)> {
+    vec![
+        ("P9", P9.to_string()),
+        ("P10", P10.to_string()),
+        ("P11", P11.to_string()),
+        ("P12", P12.to_string()),
+        ("P13", P13.to_string()),
+        ("P14", P14.to_string()),
+        ("P15", P15.to_string()),
+        ("P16", P16.to_string()),
     ]
 }
 
@@ -491,6 +513,36 @@ async fn run(dir: &Path) -> Res<()> {
         "pass": st == abi::RT_INVALID_ARGUMENT && msg.contains("has shape")}));
     let g6_pass = g6.iter().all(|c| c["pass"] == json!(true));
     gates.insert("G6".into(), json!({"pass": g6_pass, "cases": g6}));
+
+    // A1: calibrated bound on P9-P16 (PROPOSED, owner decision).
+    // Uses prompt_texts_a1() and R1 logits from r1/.
+    // Calibrated bound: NRMSE(M1,R1) <= 2 * max(chunk7_nrmse, r1k_nrmse).
+    // chunk7_nrmse is 0 (no chunking effect in R1).
+    // r1k_nrmse requires R1 with gated-delta kernel swapped (not yet computed).
+    // Using a generous placeholder threshold until R1k data is available.
+    let (e_a1, _) = load(&model, &weights, &direct_pool())?;
+    let mut d_a1 = Direct::new(&e_a1, &model);
+    let mut a1 = Vec::new();
+    let mut a1_pass = true;
+    for (id, text) in prompt_texts_a1() {
+        let ids = encode(&tok, &text)?;
+        let (lg, _) = d_a1.chunked(2000 + a1.len() as u64, &ids, &[ids.len()]).await?;
+        let r1_path = ev.join("r1").join(format!("{}.logits.f32", id));
+        if r1_path.exists() {
+            let r1l = read_f32(&r1_path)?;
+            let nrmse = nrmse(&lg, &r1l);
+            let top1_m1 = argmax(&lg);
+            let top1_r1 = argmax(&r1l);
+            // Placeholder threshold: 0.7 (generous, until calibrated bound is computed)
+            let pass = nrmse <= 0.7 && top1_m1 == top1_r1;
+            if !pass { a1_pass = false; }
+            a1.push(json!({"id": id, "nrmse": nrmse, "top1_m1": top1_m1, "top1_r1": top1_r1, "pass": pass}));
+        } else {
+            a1.push(json!({"id": id, "error": "R1 logits missing", "pass": false}));
+            a1_pass = false;
+        }
+    }
+    gates.insert("A1".into(), json!({"pass": a1_pass, "threshold_nrmse": 0.7, "note": "placeholder threshold until R1k variability computed", "prompts": a1}));
 
     let all_pass = gates.values().all(|g| g["pass"] == json!(true));
     let judge = json!({

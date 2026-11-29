@@ -55,3 +55,7 @@ required-features = ["rt-mlx"]
 [[example]]
 name = "rt_v3_gates"
 required-features = ["rt-mlx"]
+
+[[example]]
+name = "rt_m4_bench"
+required-features = ["rt-mlx"]

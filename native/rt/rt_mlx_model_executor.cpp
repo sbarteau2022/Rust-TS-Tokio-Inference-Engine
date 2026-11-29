@@ -443,9 +443,16 @@ private:
         return mx::reshape(y, {1, L, H}, *s_);
     }
 
-    // Full attention. x [1, L, H]; past_k/past_v [1, Hkv, C, D] or empty.
+    struct FoscarSlot {
+        mx::array q_words;  // [num_pages, 2, P, Hkv, D/8] uint32
+        mx::array sz;       // [num_pages, 2, P, Hkv, 2] bfloat16 (scale, zero)
+    };
+
+    // Full attention. x [1, L, H]; past_k/past_v [1, Hkv, C, D], paged Metal, or FOSCAR Split-K qdot.
     mx::array attention(const mx::array& x, uint32_t li, uint32_t ctx, const std::optional<mx::array>& past_k,
-                        const std::optional<mx::array>& past_v, mx::array& new_k, mx::array& new_v) const {
+                        const std::optional<mx::array>& past_v, const mx::array* kv_pool,
+                        const FoscarSlot* foscar_slot, const mx::array* block_table_u32, uint64_t kv_base,
+                        mx::array& new_k, mx::array& new_v) const {
         const rt_layer_desc& Ld = layers_[li];
         const LayerWeights& lw = w_->layers[li];
         const int L = x.shape(1), Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
@@ -471,22 +478,59 @@ private:
         k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, int(ctx), std::nullopt, *s_);
         new_k = k;
         new_v = v;
-        auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
-        auto vals = past_v ? mx::concatenate({*past_v, v}, 2, *s_) : v;
+        mx::array y = q;
+        if (foscar_slot && block_table_u32) {
+            constexpr uint32_t kSplitSz = 64;
+            const uint32_t num_splits = (ctx + 1 + kSplitSz - 1) / kSplitSz;
+            const uint32_t meta_vals[6] = {ctx, layout_.page_tokens, uint32_t(Hq), uint32_t(Hkv), kSplitSz, num_splits};
+            const float fparams_vals[2] = {Ld.attn_scale, ffd_delta_};
+            mx::array meta(meta_vals, mx::Shape{6}, mx::uint32);
+            mx::array fparams(fparams_vals, mx::Shape{2}, mx::float32);
+            auto parts = c_foscar_qdot_splitk_(
+                {mx::reshape(q, {Hq, D}, *s_), mx::reshape(k, {Hkv, D}, *s_), mx::reshape(v, {Hkv, D}, *s_),
+                 foscar_slot->q_words, foscar_slot->sz, *block_table_u32, meta, fparams},
+                {mx::Shape{Hq, int(num_splits)}, mx::Shape{Hq, int(num_splits)}, mx::Shape{Hq, int(num_splits), D}},
+                {mx::float32, mx::float32, mx::float32},
+                {Hq * D, int(num_splits), 1}, {D, 1, 1}, {}, std::nullopt, false, *s_);
+            mx::array r_meta(&num_splits, mx::Shape{1}, mx::uint32);
+            auto out_2d = c_foscar_reduce_(
+                {parts[0], parts[1], parts[2], r_meta},
+                {mx::Shape{Hq, D}}, {mx::bfloat16},
+                {Hq * D, 1, 1}, {D, 1, 1}, {}, std::nullopt, false, *s_)[0];
+            y = mx::reshape(out_2d, {1, 1, Hq * D}, *s_);
+        } else if (kv_pool && block_table_u32) {
+            const uint32_t meta_vals[7] = {ctx, layout_.page_tokens, uint32_t(layout_.page_floats()),
+                                           uint32_t(kv_base), uint32_t(Hq), uint32_t(Hkv), uint32_t(D)};
+            mx::array meta(meta_vals, mx::Shape{7}, mx::uint32);
+            mx::array scale_arr(&Ld.attn_scale, mx::Shape{1}, mx::float32);
+            auto out_2d = c_paged_decode_(
+                {mx::reshape(q, {Hq, D}, *s_), mx::reshape(k, {Hkv, D}, *s_), mx::reshape(v, {Hkv, D}, *s_),
+                 *kv_pool, *block_table_u32, meta, scale_arr},
+                {mx::Shape{Hq, D}}, {mx::bfloat16}, {Hq * D, 1, 1}, {D, 1, 1}, {}, std::nullopt, false, *s_)[0];
+            y = mx::reshape(out_2d, {1, 1, Hq * D}, *s_);
+        } else {
+            auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
+            auto vals = past_v ? mx::concatenate({*past_v, v}, 2, *s_) : v;
 #if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
-        auto y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, -1, L > 1 ? "causal" : "",
+            y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, -1, L > 1 ? "causal" : "",
                                                         std::nullopt, std::nullopt, false, *s_);
 #else
-        auto y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "",
+            y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "",
                                                         std::nullopt, std::nullopt, false, *s_);
 #endif
-        y = mx::reshape(mx::transpose(y, {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
+            y = mx::reshape(mx::transpose(y, {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
+        }
         if (cfg_.attn_output_gate) y = sig_mul(y, gate);
         return linear(y, *lw.o_proj);
     }
 
+    struct GdnReplay {
+        mx::array conv_in, state_in, q, k, v, g, beta;
+    };
+
     // Gated Delta Net. conv [1, K-1, cd], state [1, Hv, Dv, Dk] in; updated out.
-    mx::array gated_delta(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state) const {
+    mx::array gated_delta(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state,
+                          GdnReplay* replay = nullptr) const {
         const LayerWeights& lw = w_->layers[li];
         const int L = x.shape(1), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
@@ -505,6 +549,7 @@ private:
         q = mx::multiply(*gd_q_scale_, mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *s_);
         k = mx::multiply(*gd_inv_scale_, mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *s_);
         auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
+        if (replay) *replay = GdnReplay{conv_in, state, q, k, v, gb[0], gb[1]};
         auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
         state = res[1];
         auto o = swiglu(z, rms(res[0], *lw.gd_norm));
@@ -518,8 +563,15 @@ private:
         const uint32_t b0 = plan.cu_seqlens[i], e0 = plan.cu_seqlens[i + 1];
         if (e0 < b0 || e0 > plan.tokens.size() || e0 - b0 != s.query_len || s.query_len == 0)
             fail(RT_INVALID_ARGUMENT, "execute: token range disagrees with query_len");
-        const std::vector<uint32_t> tokens(plan.tokens.begin() + b0, plan.tokens.begin() + e0);
-        const uint32_t ctx = s.context_len, L = s.query_len, P = layout_.page_tokens;
+        const uint32_t D_draft = s.draft_count, Q_len = s.query_len;
+        if (uint64_t(s.draft_offset) + D_draft > plan.draft_tokens.size())
+            fail(RT_INVALID_ARGUMENT, "execute: draft_tokens range out of bounds");
+        std::vector<uint32_t> tokens(plan.tokens.begin() + b0, plan.tokens.begin() + e0);
+        if (D_draft > 0) {
+            tokens.insert(tokens.end(), plan.draft_tokens.begin() + s.draft_offset,
+                          plan.draft_tokens.begin() + s.draft_offset + D_draft);
+        }
+        const uint32_t ctx = s.context_len, L = uint32_t(tokens.size()), P = layout_.page_tokens;
         if (uint64_t(s.block_offset) + s.block_count > plan.block_table.size() ||
             uint64_t(s.block_count) * P < uint64_t(ctx) + L)
             fail(RT_INVALID_ARGUMENT, "execute: block table too short");
@@ -533,16 +585,41 @@ private:
         double gather_ms = 0.0, state_ms = 0.0;
         uint64_t bytes_in = 0, bytes_out = 0;
 
+        if (kv_mode_foscar_qdot_ && foscar_kv_.size() != layout_.slots.size()) {
+            foscar_kv_.clear();
+            foscar_kv_.reserve(layout_.slots.size());
+            const int np = int(pages.page_count());
+            for (uint32_t li = 0; li < layers_.size(); ++li) {
+                if (layers_[li].kind != RT_LAYER_FULL_ATTENTION) continue;
+                const int Hkv = int(layers_[li].kv_heads), D = int(layers_[li].head_dim);
+                const uint32_t slot = uint32_t(layout_.layer_slot[li]);
+                if (slot >= foscar_kv_.size()) foscar_kv_.resize(slot + 1, FoscarSlot{zero_f32_, zero_f32_});
+                foscar_kv_[slot] = FoscarSlot{
+                    mx::zeros({np, 2, int(P), Hkv, D / 8}, mx::uint32, *s_),
+                    mx::zeros({np, 2, int(P), Hkv, 2}, mx::bfloat16, *s_),
+                };
+            }
+            foscar_ready_ = (ctx == 0);
+        }
+        const bool can_foscar_decode = (L == 1 && ctx > 0 && kv_mode_foscar_qdot_ && foscar_ready_);
+        const bool can_paged_decode = (L == 1 && ctx > 0 && pages.is_bf16() && use_paged_metal_);
         std::optional<mx::array> idx_arr;
+        std::optional<mx::array> block_table_u32;
         if (ctx > 0) {
             const uint32_t num_blocks = (ctx + P - 1) / P;
-            std::vector<int32_t> b_idx(num_blocks);
-            for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = int32_t(blocks[b].index);
-            idx_arr.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::int32);
+            if (can_foscar_decode || can_paged_decode) {
+                std::vector<uint32_t> b_idx(num_blocks);
+                for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = blocks[b].index;
+                block_table_u32.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::uint32);
+            } else {
+                std::vector<int32_t> b_idx(num_blocks);
+                for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = int32_t(blocks[b].index);
+                idx_arr.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::int32);
+            }
         }
 
         struct KvOut { uint32_t layer; mx::array k, v; };
-        struct StOut { uint32_t layer; mx::array conv, state; };
+        struct StOut { uint32_t layer; mx::array conv, state; std::optional<GdnReplay> replay; };
         std::vector<KvOut> kv_out;
         std::vector<StOut> st_out;
 
@@ -568,13 +645,20 @@ private:
             mx::array r = h;
             if (Ld.kind == RT_LAYER_FULL_ATTENTION) {
                 const uint32_t slot = uint32_t(layout_.layer_slot[li]);
+                const KvSlot& kv_s = layout_.slots[slot];
                 const int Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
+                const bool foscar_layer = (can_foscar_decode && D <= 256 && (D % 8) == 0);
+                const bool paged_layer = (!foscar_layer && can_paged_decode && D <= 1024);
                 std::optional<mx::array> pk, pv;
-                if (ctx > 0) {
+                if (ctx > 0 && !foscar_layer && !paged_layer) {
                     const auto tg = clk::now();
-                    const KvSlot& kv_s = layout_.slots[slot];
                     const mx::array& pool = pages.device_array();
                     const uint32_t num_blocks = (ctx + P - 1) / P;
+                    if (!idx_arr) {
+                        std::vector<int32_t> b_idx(num_blocks);
+                        for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = int32_t(blocks[b].index);
+                        idx_arr.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::int32);
+                    }
                     mx::array slot_slice = mx::slice(pool, {0, int(kv_s.base)},
                                                      {int(pages.page_count()), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
                     slot_slice = mx::reshape(slot_slice, {int(pages.page_count()), 2, int(P), Hkv, D}, *s_);
@@ -587,7 +671,9 @@ private:
                     gather_ms += ms(tg, clk::now());
                 }
                 mx::array nk = h, nv = h;
-                r = attention(h, li, ctx, pk, pv, nk, nv);
+                r = attention(h, li, ctx, pk, pv, paged_layer ? &pages.device_array() : nullptr,
+                              foscar_layer ? &foscar_kv_[slot] : nullptr,
+                              (foscar_layer || paged_layer) ? &(*block_table_u32) : nullptr, kv_s.base, nk, nv);
                 kv_out.push_back({li, nk, nv});
             } else {
                 const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
@@ -610,16 +696,19 @@ private:
                     : mx::zeros({1, K - 1, cd}, mx::bfloat16, *s_);
                 if (has_snap_in && !snapshots.is_bf16()) conv = mx::astype(conv, mx::bfloat16, *s_);
                 state_ms += ms(ts, clk::now());
-                r = gated_delta(h, li, conv, state);
-                st_out.push_back({li, conv, state});
+                std::optional<GdnReplay> rep;
+                if (D_draft > 0) rep.emplace(GdnReplay{conv, state, h, h, h, h, h});
+                r = gated_delta(h, li, conv, state, rep ? &(*rep) : nullptr);
+                st_out.push_back({li, conv, state, std::move(rep)});
             }
             x = mx::add(x, r, *s_);
             x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
         }
-        auto last = mx::slice(rms(x, w_->final_norm), {0, int(L) - 1, 0}, {1, int(L), hidden_}, *s_);
+        const int verify_rows = int(1 + D_draft);
+        auto last = mx::slice(rms(x, w_->final_norm), {0, int(Q_len) - 1, 0}, {1, int(L), hidden_}, *s_);
         mx::array logits = linear(last, w_->lm_head ? *w_->lm_head : w_->embed_tokens);
         const bool gpu_greedy = (!s.emit_logits && s.sample.kind == RT_SAMPLE_GREEDY);
-        mx::array flat_logits = mx::reshape(logits, {int(vocab_)}, *s_);
+        mx::array flat_logits = mx::reshape(logits, {verify_rows, int(vocab_)}, *s_);
         mx::array head_out = gpu_greedy
             ? mx::argmax(flat_logits, -1, false, *s_)
             : mx::contiguous(mx::astype(flat_logits, mx::float32, *s_), false, *s_);
@@ -632,7 +721,52 @@ private:
         mx::synchronize(*s_);
         const auto t_evaled = clk::now();
 
-        // Write new K/V and recurrent state in-place (refcount == 1 after forward eval).
+        uint32_t accepted = 0;
+        if (D_draft == 0) {
+            if (gpu_greedy) {
+                const uint32_t tok = head_out.item<uint32_t>();
+                bytes_out += sizeof(uint32_t);
+                so.tokens.assign(1, tok);
+            } else {
+                std::vector<float> lg(head_out.data<float>(), head_out.data<float>() + vocab_);
+                bytes_out += 4ull * vocab_;
+                so.tokens.assign(1, sample_token(lg, s.sample, s.seq_id, ctx + Q_len - 1));
+                if (s.emit_logits) so.logits = std::move(lg);
+            }
+        } else {
+            so.tokens.clear();
+            if (gpu_greedy) {
+                const uint32_t* preds = head_out.data<uint32_t>();
+                bytes_out += sizeof(uint32_t) * uint64_t(verify_rows);
+                for (uint32_t j = 0; j < uint32_t(verify_rows); ++j) {
+                    const uint32_t tok = preds[j];
+                    so.tokens.push_back(tok);
+                    if (j < D_draft && tok == plan.draft_tokens[s.draft_offset + j]) {
+                        ++accepted;
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                const float* all_lg = head_out.data<float>();
+                bytes_out += 4ull * vocab_ * uint64_t(verify_rows);
+                for (uint32_t j = 0; j < uint32_t(verify_rows); ++j) {
+                    std::vector<float> row_lg(all_lg + uint64_t(j) * vocab_, all_lg + uint64_t(j + 1) * vocab_);
+                    const uint32_t tok = sample_token(row_lg, s.sample, s.seq_id, ctx + Q_len - 1 + j);
+                    so.tokens.push_back(tok);
+                    if (j < D_draft && tok == plan.draft_tokens[s.draft_offset + j]) {
+                        ++accepted;
+                    } else {
+                        if (s.emit_logits) so.logits = std::move(row_lg);
+                        break;
+                    }
+                }
+            }
+        }
+        so.accepted_drafts = accepted;
+        const uint32_t commit_len = Q_len + accepted;
+
+        // Write accepted K/V and recurrent state in-place (refcount == 1 after forward eval).
         if (!kv_out.empty()) {
             mx::array pool = pages.take_device_array();
             const bool bf16 = pages.is_bf16();
@@ -640,20 +774,51 @@ private:
                 const rt_layer_desc& Ld = layers_[o.layer];
                 const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[o.layer])];
                 const uint32_t Hkv = Ld.kv_heads, D = Ld.head_dim;
-                const uint32_t first_b = ctx / P, last_b = (ctx + L - 1) / P;
+                const uint32_t first_b = ctx / P, last_b = (ctx + commit_len - 1) / P;
                 for (uint32_t b = first_b; b <= last_b; ++b) {
                     const uint32_t t0 = std::max(ctx, b * P);
-                    const uint32_t t1 = std::min(ctx + L, (b + 1) * P);
+                    const uint32_t t1 = std::min(ctx + commit_len, (b + 1) * P);
                     const uint32_t count = t1 - t0;
                     const uint32_t local_start = t0 - ctx;
                     const uint32_t slot_start = t0 % P;
                     const int p_idx = int(blocks[b].index);
-                    mx::array kc = mx::slice(o.k, {0, 0, int(local_start), 0},
-                                             {1, int(Hkv), int(local_start + count), int(D)}, *s_);
-                    mx::array vc = mx::slice(o.v, {0, 0, int(local_start), 0},
-                                             {1, int(Hkv), int(local_start + count), int(D)}, *s_);
-                    kc = mx::reshape(mx::transpose(kc, {0, 2, 1, 3}, *s_), {1, int(count * Hkv * D)}, *s_);
-                    vc = mx::reshape(mx::transpose(vc, {0, 2, 1, 3}, *s_), {1, int(count * Hkv * D)}, *s_);
+                    mx::array kc_3d = mx::transpose(
+                        mx::slice(o.k, {0, 0, int(local_start), 0}, {1, int(Hkv), int(local_start + count), int(D)}, *s_),
+                        {0, 2, 1, 3}, *s_);
+                    mx::array vc_3d = mx::transpose(
+                        mx::slice(o.v, {0, 0, int(local_start), 0}, {1, int(Hkv), int(local_start + count), int(D)}, *s_),
+                        {0, 2, 1, 3}, *s_);
+                    if (kv_mode_foscar_qdot_ && D <= 256 && (D % 8) == 0 && !foscar_kv_.empty()) {
+                        const uint32_t slot = uint32_t(layout_.layer_slot[o.layer]);
+                        auto k_pack = c_kv_pack_int4_(
+                            {mx::reshape(kc_3d, {int(count), int(Hkv), int(D)}, *s_)},
+                            {mx::Shape{int(count), int(Hkv), int(D / 8)}, mx::Shape{int(count), int(Hkv), 2}},
+                            {mx::uint32, mx::bfloat16},
+                            {int(Hkv * D), int(count), 1}, {int(D), 1, 1}, {}, std::nullopt, false, *s_);
+                        auto v_pack = c_kv_pack_int4_(
+                            {mx::reshape(vc_3d, {int(count), int(Hkv), int(D)}, *s_)},
+                            {mx::Shape{int(count), int(Hkv), int(D / 8)}, mx::Shape{int(count), int(Hkv), 2}},
+                            {mx::uint32, mx::bfloat16},
+                            {int(Hkv * D), int(count), 1}, {int(D), 1, 1}, {}, std::nullopt, false, *s_);
+                        auto kq = mx::reshape(k_pack[0], {1, 1, int(count), int(Hkv), int(D / 8)}, *s_);
+                        auto vq = mx::reshape(v_pack[0], {1, 1, int(count), int(Hkv), int(D / 8)}, *s_);
+                        auto ks = mx::reshape(k_pack[1], {1, 1, int(count), int(Hkv), 2}, *s_);
+                        auto vs = mx::reshape(v_pack[1], {1, 1, int(count), int(Hkv), 2}, *s_);
+                        foscar_kv_[slot].q_words = mx::slice_update(
+                            foscar_kv_[slot].q_words, kq, {p_idx, 0, int(slot_start), 0, 0},
+                            {p_idx + 1, 1, int(slot_start + count), int(Hkv), int(D / 8)}, *s_);
+                        foscar_kv_[slot].q_words = mx::slice_update(
+                            foscar_kv_[slot].q_words, vq, {p_idx, 1, int(slot_start), 0, 0},
+                            {p_idx + 1, 2, int(slot_start + count), int(Hkv), int(D / 8)}, *s_);
+                        foscar_kv_[slot].sz = mx::slice_update(
+                            foscar_kv_[slot].sz, ks, {p_idx, 0, int(slot_start), 0, 0},
+                            {p_idx + 1, 1, int(slot_start + count), int(Hkv), 2}, *s_);
+                        foscar_kv_[slot].sz = mx::slice_update(
+                            foscar_kv_[slot].sz, vs, {p_idx, 1, int(slot_start), 0, 0},
+                            {p_idx + 1, 2, int(slot_start + count), int(Hkv), 2}, *s_);
+                    }
+                    mx::array kc = mx::reshape(kc_3d, {1, int(count * Hkv * D)}, *s_);
+                    mx::array vc = mx::reshape(vc_3d, {1, int(count * Hkv * D)}, *s_);
                     if (!bf16) {
                         kc = mx::astype(kc, mx::float32, *s_);
                         vc = mx::astype(vc, mx::float32, *s_);
@@ -664,8 +829,15 @@ private:
                     pool = mx::slice_update(pool, vc, {p_idx, v_off}, {p_idx + 1, v_off + int(count * Hkv * D)}, *s_);
                 }
             }
+            std::vector<mx::array> wb{pool};
+            if (kv_mode_foscar_qdot_) {
+                for (auto& fs : foscar_kv_) {
+                    if (fs.q_words.ndim() == 5) { wb.push_back(fs.q_words); wb.push_back(fs.sz); }
+                }
+                foscar_ready_ = true;
+            }
             try {
-                mx::eval(pool);
+                mx::eval(wb);
                 mx::synchronize(*s_);
             } catch (...) {
                 pages.set_device_array(std::move(pool));
@@ -677,10 +849,26 @@ private:
             mx::array snap_pool = snapshots.take_device_array();
             const bool bf16 = snapshots.is_bf16();
             const int s_idx = int(s.snapshot_out.index);
+            const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                      Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+            const int cd = 2 * Hk * Dk + Hv * Dv;
             for (const StOut& o : st_out) {
-                const uint64_t st_n = o.state.size(), cv_n = o.conv.size();
+                mx::array st_commit = o.state;
+                mx::array cv_commit = o.conv;
+                if (D_draft > 0 && accepted < D_draft && o.replay) {
+                    const GdnReplay& rp = *o.replay;
+                    cv_commit = mx::slice(rp.conv_in, {0, int(commit_len), 0}, {1, int(commit_len) + K - 1, cd}, *s_);
+                    auto q_c = mx::slice(rp.q, {0, 0, 0, 0}, {1, int(commit_len), Hk, Dk}, *s_);
+                    auto k_c = mx::slice(rp.k, {0, 0, 0, 0}, {1, int(commit_len), Hk, Dk}, *s_);
+                    auto v_c = mx::slice(rp.v, {0, 0, 0, 0}, {1, int(commit_len), Hv, Dv}, *s_);
+                    auto g_c = mx::slice(rp.g, {0, 0, 0}, {1, int(commit_len), Hv}, *s_);
+                    auto b_c = mx::slice(rp.beta, {0, 0, 0}, {1, int(commit_len), Hv}, *s_);
+                    auto res = mx::fast::gated_delta_update(q_c, k_c, v_c, g_c, b_c, rp.state_in, std::nullopt, *s_);
+                    st_commit = res[1];
+                }
+                const uint64_t st_n = st_commit.size(), cv_n = cv_commit.size();
                 mx::array combined = mx::concatenate(
-                    {mx::reshape(o.state, {1, int(st_n)}, *s_), mx::reshape(o.conv, {1, int(cv_n)}, *s_)}, 1, *s_);
+                    {mx::reshape(st_commit, {1, int(st_n)}, *s_), mx::reshape(cv_commit, {1, int(cv_n)}, *s_)}, 1, *s_);
                 if (!bf16) combined = mx::astype(combined, mx::float32, *s_);
                 const int off = int(state_off_[o.layer]);
                 snap_pool = mx::slice_update(snap_pool, combined, {s_idx, off}, {s_idx + 1, off + int(st_n + cv_n)}, *s_);
@@ -695,18 +883,6 @@ private:
             snapshots.set_device_array(std::move(snap_pool));
         }
         const auto t_written = clk::now();
-
-        if (gpu_greedy) {
-            const uint32_t tok = head_out.item<uint32_t>();
-            bytes_out += sizeof(uint32_t);
-            so.tokens.assign(1, tok);
-        } else {
-            std::vector<float> lg(head_out.data<float>(), head_out.data<float>() + vocab_);
-            bytes_out += 4ull * vocab_;
-            so.tokens.assign(1, sample_token(lg, s.sample, s.seq_id, ctx + L - 1));
-            if (s.emit_logits) so.logits = std::move(lg);
-        }
-        so.accepted_drafts = 0;
         so.status = RT_OK;
         if (profile_) {
             const auto t_end = clk::now();
@@ -764,12 +940,302 @@ private:
                 return {g, beta};
             },
             true);
+        c_paged_decode_ = mx::fast::metal_kernel(
+            "rt_paged_decode_bf16",
+            {"q", "k_new", "v_new", "kv_pool", "block_table", "meta", "scale"},
+            {"out"},
+            R"METAL(
+                uint h = threadgroup_position_in_grid.x;
+                uint d = thread_position_in_threadgroup.x;
+                uint D = threads_per_threadgroup.x;
+
+                uint ctx         = meta[0];
+                uint P           = meta[1];
+                uint page_floats = meta[2];
+                uint kv_base     = meta[3];
+                uint Hq          = meta[4];
+                uint Hkv         = meta[5];
+
+                uint kv_h = (h * Hkv) / Hq;
+                float q_val = float(q[h * D + d]);
+                float scale_val = scale[0];
+
+                uint lane = d & 31u;
+                uint sg_id = d >> 5u;
+                uint num_sg = (D + 31u) >> 5u;
+                threadgroup float sg_sums[32];
+
+                float m = -INFINITY;
+                float l = 0.0f;
+                float acc = 0.0f;
+
+                for (uint t = 0; t <= ctx; ++t) {
+                    float k_val;
+                    float v_val;
+                    if (t < ctx) {
+                        uint blk = t / P;
+                        uint pos = t - blk * P;
+                        uint page_idx = block_table[blk];
+                        ulong base = ulong(page_idx) * ulong(page_floats) + ulong(kv_base);
+                        ulong k_off = base + ulong(pos) * ulong(Hkv * D) + ulong(kv_h * D + d);
+                        ulong v_off = base + ulong(P + pos) * ulong(Hkv * D) + ulong(kv_h * D + d);
+                        k_val = float(kv_pool[k_off]);
+                        v_val = float(kv_pool[v_off]);
+                    } else {
+                        uint kv_off = kv_h * D + d;
+                        k_val = float(k_new[kv_off]);
+                        v_val = float(v_new[kv_off]);
+                    }
+
+                    float partial = q_val * k_val;
+                    float s_sum = simd_sum(partial);
+                    float score;
+                    if (num_sg == 1u) {
+                        score = s_sum;
+                    } else {
+                        if (lane == 0u) sg_sums[sg_id] = s_sum;
+                        threadgroup_barrier(mem_flags::mem_threadgroup);
+                        if (sg_id == 0u) {
+                            float sg_v = (lane < num_sg) ? sg_sums[lane] : 0.0f;
+                            float tot = simd_sum(sg_v);
+                            if (lane == 0u) sg_sums[0] = tot;
+                        }
+                        threadgroup_barrier(mem_flags::mem_threadgroup);
+                        score = sg_sums[0];
+                    }
+                    score *= scale_val;
+
+                    float m_new = max(m, score);
+                    float alpha = metal::precise::exp(m - m_new);
+                    float p = metal::precise::exp(score - m_new);
+                    l = l * alpha + p;
+                    acc = acc * alpha + p * v_val;
+                    m = m_new;
+                }
+
+                out[h * D + d] = static_cast<bfloat16_t>(acc / l);
+            )METAL");
+        c_kv_pack_int4_ = mx::fast::metal_kernel(
+            "rt_kv_pack_int4",
+            {"src"},
+            {"out_q", "out_sz"},
+            R"METAL(
+                uint h = threadgroup_position_in_grid.x;
+                uint t = threadgroup_position_in_grid.y;
+                uint Hkv = threadgroups_per_grid.x;
+                uint d = thread_position_in_threadgroup.x;
+                uint D = threads_per_threadgroup.x;
+                uint lane = d & 31u;
+                uint sg_id = d >> 5u;
+                uint num_sg = (D + 31u) >> 5u;
+                threadgroup float sg_mn[8], sg_mx[8];
+                threadgroup uint q_tmp[256];
+
+                float val = float(src[(t * Hkv + h) * D + d]);
+                float lmn = simd_min(val);
+                float lmx = simd_max(val);
+                float mn = lmn, mx_v = lmx;
+                if (num_sg > 1u) {
+                    if (lane == 0u) { sg_mn[sg_id] = lmn; sg_mx[sg_id] = lmx; }
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                    if (sg_id == 0u) {
+                        float a = (lane < num_sg) ? sg_mn[lane] : INFINITY;
+                        float b = (lane < num_sg) ? sg_mx[lane] : -INFINITY;
+                        float tmn = simd_min(a);
+                        float tmx = simd_max(b);
+                        if (lane == 0u) { sg_mn[0] = tmn; sg_mx[0] = tmx; }
+                    }
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                    mn = sg_mn[0];
+                    mx_v = sg_mx[0];
+                }
+                float scale = max((mx_v - mn) / 15.0f, 1e-8f);
+                float zero = mn;
+                q_tmp[d] = uint(clamp(rint((val - zero) / scale), 0.0f, 15.0f));
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                if (d < (D >> 3)) {
+                    uint base = d << 3;
+                    uint w = q_tmp[base] | (q_tmp[base + 1] << 4) | (q_tmp[base + 2] << 8) | (q_tmp[base + 3] << 12) |
+                             (q_tmp[base + 4] << 16) | (q_tmp[base + 5] << 20) | (q_tmp[base + 6] << 24) |
+                             (q_tmp[base + 7] << 28);
+                    out_q[(t * Hkv + h) * (D >> 3) + d] = w;
+                }
+                if (d == 0u) {
+                    uint off = (t * Hkv + h) * 2;
+                    out_sz[off] = static_cast<bfloat16_t>(scale);
+                    out_sz[off + 1] = static_cast<bfloat16_t>(zero);
+                }
+            )METAL");
+        c_foscar_qdot_splitk_ = mx::fast::metal_kernel(
+            "rt_foscar_qdot_splitk",
+            {"q", "k_new", "v_new", "kv_q", "kv_sz", "block_table", "meta", "fparams"},
+            {"part_m", "part_l", "part_o"},
+            R"METAL(
+                uint h = threadgroup_position_in_grid.x;
+                uint sp = threadgroup_position_in_grid.y;
+                uint d = thread_position_in_threadgroup.x;
+                uint D = threads_per_threadgroup.x;
+
+                uint ctx        = meta[0];
+                uint P          = meta[1];
+                uint Hq         = meta[2];
+                uint Hkv        = meta[3];
+                uint split_sz   = meta[4];
+                uint num_splits = meta[5];
+                float scale_val = fparams[0];
+                float ffd_delta = fparams[1];
+
+                uint t_start = sp * split_sz;
+                uint t_end = min(ctx + 1u, t_start + split_sz);
+                if (t_start >= t_end) {
+                    if (d == 0u) {
+                        part_m[h * num_splits + sp] = -INFINITY;
+                        part_l[h * num_splits + sp] = 0.0f;
+                    }
+                    part_o[(h * num_splits + sp) * D + d] = 0.0f;
+                    return;
+                }
+
+                uint kv_h = (h * Hkv) / Hq;
+                float q_val = float(q[h * D + d]);
+                uint lane = d & 31u;
+                uint sg_id = d >> 5u;
+                uint num_sg = (D + 31u) >> 5u;
+                threadgroup float sg_sums[8];
+
+                float q_sum = simd_sum(q_val);
+                if (num_sg > 1u) {
+                    if (lane == 0u) sg_sums[sg_id] = q_sum;
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                    if (sg_id == 0u) {
+                        float sv = (lane < num_sg) ? sg_sums[lane] : 0.0f;
+                        float tot = simd_sum(sv);
+                        if (lane == 0u) sg_sums[0] = tot;
+                    }
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                    q_sum = sg_sums[0];
+                }
+
+                float m = -INFINITY;
+                float l = 0.0f;
+                float acc_q = 0.0f;
+                float acc_z = 0.0f;
+                uint word_idx = d >> 3;
+                uint shift = (d & 7u) << 2;
+                ulong words_per_head = ulong(D >> 3);
+
+                for (uint t = t_start; t < t_end; ++t) {
+                    if (t < ctx) {
+                        uint blk = t / P;
+                        uint pos = t - blk * P;
+                        uint p_idx = block_table[blk];
+                        ulong k_base = ((ulong(p_idx) * 2ul + 0ul) * ulong(P) + ulong(pos)) * ulong(Hkv) + ulong(kv_h);
+                        uint k_word = kv_q[k_base * words_per_head + ulong(word_idx)];
+                        float q_k = float((k_word >> shift) & 0xFu);
+                        float s_k = float(kv_sz[k_base * 2ul]);
+                        float z_k = float(kv_sz[k_base * 2ul + 1ul]);
+
+                        float dot_qk = simd_sum(q_val * q_k);
+                        if (num_sg > 1u) {
+                            if (lane == 0u) sg_sums[sg_id] = dot_qk;
+                            threadgroup_barrier(mem_flags::mem_threadgroup);
+                            if (sg_id == 0u) {
+                                float sv = (lane < num_sg) ? sg_sums[lane] : 0.0f;
+                                float tot = simd_sum(sv);
+                                if (lane == 0u) sg_sums[0] = tot;
+                            }
+                            threadgroup_barrier(mem_flags::mem_threadgroup);
+                            dot_qk = sg_sums[0];
+                        }
+                        float score = (s_k * dot_qk + z_k * q_sum) * scale_val;
+                        if (ffd_delta > 0.0f && m > -1e30f && score < m - ffd_delta) {
+                            continue;
+                        }
+
+                        ulong v_base = ((ulong(p_idx) * 2ul + 1ul) * ulong(P) + ulong(pos)) * ulong(Hkv) + ulong(kv_h);
+                        uint v_word = kv_q[v_base * words_per_head + ulong(word_idx)];
+                        float q_v = float((v_word >> shift) & 0xFu);
+                        float s_v = float(kv_sz[v_base * 2ul]);
+                        float z_v = float(kv_sz[v_base * 2ul + 1ul]);
+
+                        float m_new = max(m, score);
+                        float alpha = metal::precise::exp(m - m_new);
+                        float p = metal::precise::exp(score - m_new);
+                        l = l * alpha + p;
+                        acc_q = acc_q * alpha + (p * s_v) * q_v;
+                        acc_z = acc_z * alpha + p * z_v;
+                        m = m_new;
+                    } else {
+                        float k_val = float(k_new[kv_h * D + d]);
+                        float v_val = float(v_new[kv_h * D + d]);
+                        float score = simd_sum(q_val * k_val);
+                        if (num_sg > 1u) {
+                            if (lane == 0u) sg_sums[sg_id] = score;
+                            threadgroup_barrier(mem_flags::mem_threadgroup);
+                            if (sg_id == 0u) {
+                                float sv = (lane < num_sg) ? sg_sums[lane] : 0.0f;
+                                float tot = simd_sum(sv);
+                                if (lane == 0u) sg_sums[0] = tot;
+                            }
+                            threadgroup_barrier(mem_flags::mem_threadgroup);
+                            score = sg_sums[0];
+                        }
+                        score *= scale_val;
+                        float m_new = max(m, score);
+                        float alpha = metal::precise::exp(m - m_new);
+                        float p = metal::precise::exp(score - m_new);
+                        l = l * alpha + p;
+                        acc_q = acc_q * alpha + p * v_val;
+                        acc_z = acc_z * alpha;
+                        m = m_new;
+                    }
+                }
+                if (d == 0u) {
+                    part_m[h * num_splits + sp] = m;
+                    part_l[h * num_splits + sp] = l;
+                }
+                part_o[(h * num_splits + sp) * D + d] = acc_q + acc_z;
+            )METAL");
+        c_foscar_reduce_ = mx::fast::metal_kernel(
+            "rt_foscar_reduce",
+            {"part_m", "part_l", "part_o", "meta"},
+            {"out"},
+            R"METAL(
+                uint h = threadgroup_position_in_grid.x;
+                uint d = thread_position_in_threadgroup.x;
+                uint D = threads_per_threadgroup.x;
+                uint num_splits = meta[0];
+
+                float m = -INFINITY;
+                float l = 0.0f;
+                float acc = 0.0f;
+                for (uint sp = 0; sp < num_splits; ++sp) {
+                    float ms = part_m[h * num_splits + sp];
+                    float ls = part_l[h * num_splits + sp];
+                    if (ls > 0.0f) {
+                        float os = part_o[(h * num_splits + sp) * D + d];
+                        float mn = max(m, ms);
+                        float a = metal::precise::exp(m - mn);
+                        float b = metal::precise::exp(ms - mn);
+                        l = l * a + ls * b;
+                        acc = acc * a + os * b;
+                        m = mn;
+                    }
+                }
+                out[h * D + d] = static_cast<bfloat16_t>(acc / l);
+            )METAL");
     }
 
     using CompiledFn = std::function<std::vector<mx::array>(const std::vector<mx::array>&)>;
     CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_;
+    mx::fast::CustomKernelFunction c_paged_decode_, c_kv_pack_int4_, c_foscar_qdot_splitk_, c_foscar_reduce_;
+    mutable std::vector<FoscarSlot> foscar_kv_;
+    mutable bool foscar_ready_ = false;
     bool weights_hf_layout_ = false;
     bool profile_ = std::getenv("RT_MLX_PROFILE") != nullptr && std::string(std::getenv("RT_MLX_PROFILE")) == "1";
+    bool use_paged_metal_ = std::getenv("RT_MLX_PAGED_METAL") != nullptr && std::string(std::getenv("RT_MLX_PAGED_METAL")) == "1";
+    bool kv_mode_foscar_qdot_ = std::getenv("RT_MLX_KV_MODE") != nullptr && std::string(std::getenv("RT_MLX_KV_MODE")) == "foscar_qdot";
+    float ffd_delta_ = (std::getenv("RT_MLX_FFD_DELTA") != nullptr) ? std::strtof(std::getenv("RT_MLX_FFD_DELTA"), nullptr) : 0.0f;
     std::optional<mx::Stream> s_;  // GPU stream, created on the worker thread
 };
 
@@ -791,7 +1257,6 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
         SeqOutput& so = out.seqs[i];
         so.seq_id = s.seq_id;
         so.snapshot_out = s.snapshot_out;
-        if (s.draft_count > 0) { so.status = RT_UNSUPPORTED; continue; }
         if (recurrent && s.snapshot_out.generation == 0) { so.status = RT_INVALID_ARGUMENT; continue; }
         if ((so.status = check_sample_spec(s.sample)) != RT_OK) continue;
         try {
