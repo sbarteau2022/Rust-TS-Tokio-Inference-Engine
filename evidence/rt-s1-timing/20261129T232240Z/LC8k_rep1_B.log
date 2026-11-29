@@ -1,0 +1,22 @@
+RT_PROFILE seq=4242 ctx=0 L=2048 gather_kv_ms=0.000 read_state_ms=0.062 build_ms=1.463 eval_ms=1437.678 writeback_ms=80.494 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=2048 L=2048 gather_kv_ms=0.015 read_state_ms=0.016 build_ms=0.749 eval_ms=1299.928 writeback_ms=62.585 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=4096 L=2048 gather_kv_ms=0.014 read_state_ms=0.016 build_ms=0.717 eval_ms=1331.863 writeback_ms=61.617 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=6144 L=2048 gather_kv_ms=0.014 read_state_ms=0.018 build_ms=0.705 eval_ms=1389.098 writeback_ms=63.087 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_S1_TIMING_DECODE_BEGIN id=LC8k ctx=8192
+RT_PROFILE seq=4242 ctx=8192 L=1 gather_kv_ms=0.016 read_state_ms=0.016 build_ms=0.658 eval_ms=99.326 writeback_ms=1.804 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8193 L=1 gather_kv_ms=0.015 read_state_ms=0.015 build_ms=0.608 eval_ms=20.402 writeback_ms=1.740 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8194 L=1 gather_kv_ms=0.013 read_state_ms=0.013 build_ms=0.547 eval_ms=20.281 writeback_ms=1.740 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8195 L=1 gather_kv_ms=0.014 read_state_ms=0.013 build_ms=0.569 eval_ms=20.130 writeback_ms=1.849 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8196 L=1 gather_kv_ms=0.014 read_state_ms=0.013 build_ms=0.531 eval_ms=20.104 writeback_ms=1.760 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8197 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.541 eval_ms=19.898 writeback_ms=1.757 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8198 L=1 gather_kv_ms=0.013 read_state_ms=0.013 build_ms=0.533 eval_ms=20.094 writeback_ms=1.726 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8199 L=1 gather_kv_ms=0.012 read_state_ms=0.013 build_ms=0.514 eval_ms=20.102 writeback_ms=1.789 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8200 L=1 gather_kv_ms=0.012 read_state_ms=0.013 build_ms=0.499 eval_ms=20.003 writeback_ms=1.815 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8201 L=1 gather_kv_ms=0.012 read_state_ms=0.013 build_ms=0.510 eval_ms=20.131 writeback_ms=1.732 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8202 L=1 gather_kv_ms=0.012 read_state_ms=0.013 build_ms=0.495 eval_ms=19.887 writeback_ms=1.585 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8203 L=1 gather_kv_ms=0.014 read_state_ms=0.013 build_ms=0.530 eval_ms=19.754 writeback_ms=1.799 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8204 L=1 gather_kv_ms=0.013 read_state_ms=0.014 build_ms=0.517 eval_ms=20.212 writeback_ms=1.760 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8205 L=1 gather_kv_ms=0.012 read_state_ms=0.013 build_ms=0.508 eval_ms=21.273 writeback_ms=1.740 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8206 L=1 gather_kv_ms=0.012 read_state_ms=0.013 build_ms=0.500 eval_ms=21.310 writeback_ms=1.746 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_PROFILE seq=4242 ctx=8207 L=1 gather_kv_ms=0.013 read_state_ms=0.013 build_ms=0.505 eval_ms=22.761 writeback_ms=1.778 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=10 attn_foscar=0
+RT_S1_TIMING_DECODE_END id=LC8k
