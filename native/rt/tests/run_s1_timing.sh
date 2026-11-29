@@ -22,10 +22,10 @@ env_ok() {
     awk -v c="$(ps -Ao pcpu=,comm= -r | awk 'NR==1{print $1}')" 'BEGIN{exit !(c < 50.0)}' || return 1
 }
 env_json() {
-    printf '{"env":{"phase":"%s","ac_power":%s,"loadavg1":%s,"top_process_cpu":%s,"utc":"%s"}}\n' "$1" \
+    printf '{"env":{"phase":"%s","ac_power":%s,"loadavg1":%s,"top_process_cpu":%s,"top_process":"%s","utc":"%s"}}\n' "$1" \
         "$(pmset -g batt | awk 'NR==1' | grep -q 'AC Power' && echo true || echo false)" \
         "$(sysctl -n vm.loadavg | awk '{print $2}')" "$(ps -Ao pcpu=,comm= -r | awk 'NR==1{print $1}')" \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        "$(ps -Ao pcpu=,comm= -r | awk 'NR==1{print $2}' | xargs basename)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
 DIR=evidence/rt-s1-timing
