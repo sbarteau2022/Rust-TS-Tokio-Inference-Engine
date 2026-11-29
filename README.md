@@ -24,6 +24,7 @@ C++ / Metal Execution Engine (native/rt/)
   ├── rt_snapshot_store.cpp     ──► Generation-tagged GPU-resident recurrent SnapshotStore
   ├── rt_embed_pool.cpp         ──► GPU-resident EmbedPool for ABI v3 rt_embed_span splices
   ├── rt_mlx_model_executor.cpp ──► Real-weight MLX 0.32.5 executor (native bfloat16, mx::compile, GPU argmax, draft_count > 0 + GdnReplay rollback)
+  ├── rt_paged_sdpa.cpp         ──► S1 paged decode attention: MLX vector SDPA kernels reading the PagePool via the block table (RT_MLX_PAGED_METAL=1)
   ├── rt_metal4_tensorops.mm    ──► Metal 4.1 MTLTensor (int4 + FP8 E8M0) & NAX kernels (matmul2d, MoE SwiGLU-in-registers, Split-KV, chunkwise GDN; exposed via rust_server::rt::metal4)
   └── rt_reference_executor.cpp ──► Deterministic CPU reference oracle for unit/contract tests
 ```
@@ -33,6 +34,7 @@ C++ / Metal Execution Engine (native/rt/)
 * **Layer-primitive dispatch:** Every layer dispatches solely on `rt_layer_desc::kind` (`RT_LAYER_FULL_ATTENTION`, `RT_LAYER_GATED_DELTA`, `RT_LAYER_SLIDING_ATTENTION`, `RT_LAYER_MAMBA2`) and `rt_layer_desc::mlp_kind` (`RT_MLP_MOE`, `RT_MLP_DENSE`, `RT_MLP_NONE`) over `RT_TENSORS_SAFETENSORS_V1`.
 * **Native `bfloat16` (`RT_MODE_FAST`):** Quantized `scales`/`biases`, norm weights, `conv1d.weight`, embeddings, and all mixer/MoE activations run natively in `bfloat16` (with `A_log`, `dt_bias`, and gated-delta decay math kept in `float32`).
 * **Exact attention parity & gated ablations:** Default attention (`mx::fast::scaled_dot_product_attention`) attends to all eligible causal/windowed keys in `PagePool`; Metal 4.1 `int4 + FP8 E8M0` and approximate paths remain explicitly gated until end-to-end qualification (`docs/RT_FORWARD_PASS_POLICY.md`).
+* **Paged decode attention (S1, opt-in `RT_MLX_PAGED_METAL=1`):** `native/rt/rt_paged_sdpa.cpp` ports MLX 0.32.5's `sdpa_vector` / `sdpa_vector_2pass` kernels with only the K/V address function changed, so decode and short verify (`L ≤ 8`, `L·gqa ≤ 32`) read the paged pool directly instead of gather + concatenate; other shapes keep the gather path. Bitwise equal to the default path: U-BIT 276/276 (`native/rt/tests/run_paged_decode_tests.sh`) and E-ID on 12 real prompts up to 32k context (`examples/rt_s1_gates.rs`). The throughput gate (H-S1b, `native/rt/tests/run_s1_timing.sh`) decides whether it becomes the default ([RT_S1_PAGED_DECODE_DESIGN.md](docs/RT_S1_PAGED_DECODE_DESIGN.md)). The old serial paged kernel (Arm C) is removed. `RT_MLX_PROFILE=1` lines report per-step attention modes (`attn_paged` / `attn_gather` / `attn_foscar`).
 * **Compiled fusion & zero-logit decode:** Hot elementwise/activation chains (`silu`, `swiglu`, `sig_mul`, and gated-delta decay/beta) are compiled via `mx::compile(..., shapeless=true)`. Greedy decoding runs `mx::argmax` on-GPU (`4` bytes/step host output).
 * **Speculative verification (`GdnReplay`):** `MlxModelExecutor` supports `draft_count > 0` parallel verification (`L = query_len + D_draft`), partial KV slice writeback, and exact `GdnReplay` state rollback across `RT_LAYER_GATED_DELTA` layers.
 * **Hyperbolic & persistent boundary:** `Q32.31` fixed-point CORDIC (`H^3 x T^2`) and fail-closed active-inference selection live in Rust (`src/cordic.rs`, `src/rt/active_inference.rs`) for addressing, trie matching, eviction, and `DiskSurrealSink` persistence.
@@ -56,6 +58,9 @@ native/rt/tests/run_tests.sh
 # Native MLX executor test (ASan + UBSan)
 native/rt/tests/run_mlx_tests.sh
 
+# S1 paged decode: U-BIT (bitwise vs MLX SDPA; add --quick for a short grid)
+native/rt/tests/run_paged_decode_tests.sh
+
 # Persistent KV store gate (ephemeral SurrealDB)
 scripts/rt_stores_gate.sh
 ```
@@ -74,6 +79,12 @@ cargo run --release --example rt_generate --features "rt-engine rt-mlx" -- \
 RT_MLX_PROFILE=1 cargo run --release --example rt_v3_gates --features "rt-engine rt-mlx" -- \
   profile ~/models/Qwen3.6Cyber
 
+# S1 E-ID (bitwise B vs S1 traces) and gate T (engine decode timing, AC power + quiet machine)
+cargo run --release --example rt_s1_gates --features "rt-engine rt-mlx" -- trace ~/models/Qwen3.6Cyber B_short short
+RT_MLX_PAGED_METAL=1 cargo run --release --example rt_s1_gates --features "rt-engine rt-mlx" -- trace ~/models/Qwen3.6Cyber S1_short short
+cargo run --release --example rt_s1_gates --features "rt-engine rt-mlx" -- compare B_short S1_short
+native/rt/tests/run_s1_timing.sh
+
 # MoE E2E reference gates
 cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 ```
@@ -89,4 +100,7 @@ cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 * [RT_STORES_INTEGRATION_DESIGN.md](docs/RT_STORES_INTEGRATION_DESIGN.md) — SurrealDB, FlatBuffers, and SQLite persistence
 * [RT_CONTEXT_TRIE_DESIGN.md](docs/RT_CONTEXT_TRIE_DESIGN.md), [RT_CONTEXT_TRIE_PLACEMENT_PREREGISTRATION.md](docs/RT_CONTEXT_TRIE_PLACEMENT_PREREGISTRATION.md), & [RT_CONTEXT_TRIE_AUDIT.md](docs/RT_CONTEXT_TRIE_AUDIT.md) — Recurrent context typed trie and placement audit
 * [RT_Q3231_BOUNDARY_RECONSIDER.md](docs/RT_Q3231_BOUNDARY_RECONSIDER.md) — `Q32.31` fixed-point boundary analysis
+* [RT_MASTER_DESIGN_SPEC.md](docs/RT_MASTER_DESIGN_SPEC.md) — Master design spec and server-first roadmap (S0–S7)
+* [RT_S1_PAGED_DECODE_DESIGN.md](docs/RT_S1_PAGED_DECODE_DESIGN.md) & [RT_S1_PAGED_DECODE_PREREGISTRATION.md](docs/RT_S1_PAGED_DECODE_PREREGISTRATION.md) — S1 paged decode attention
+* [RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md](docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md) — Metal 4.1 Split-KV throughput (H1 falsified, run 20261129T212719Z)
 * [NEXT_STEPS.md](docs/NEXT_STEPS.md) — Current v2/v3 milestone log
