@@ -24,6 +24,19 @@ Evidence labels: **PROPOSED** (designed, not built), **COMPONENT-TESTED** (unit 
 tests pass), **LIVE-MEASURED** (measured on the real model), **QUALIFIED** (passes its frozen
 preregistered gates). A failing suite blocks everything downstream (owner rule).
 
+## 0.1 Where things live (owner, 2026-11-29)
+
+| What | Location |
+|---|---|
+| Server (this repo) | GitHub `sbarteau2022/rust-ts-tokio-inference-engine`; local `~/Desktop/GitHub/Rust-TS-Tokio-Inference-Engine` |
+| Harness (PLE) | `~/Desktop/Competitions/PhyEngLastExam/harness` |
+| AI Research and Preprint Vault | `~/Desktop/Ai Research and Preprint Vault` |
+
+The vault holds the most relevant and current research on the server, the harness, hyperbolic
+geometry and attention. Read it before designing; designs that belong on paper (for example the
+Meta-Automaton) are written there. It is also the source for training data and for serverless
+recall without drift (Qdrant Edge shard `qdrant-edge-research-v1` lives inside it).
+
 # 1. End goal
 
 One local system on constrained Apple Silicon (M5 Pro, 48 GB, macOS 27.2) that pairs:
@@ -222,3 +235,4 @@ Meta-Automaton design is written on paper in the preprint vault before any build
 # 7. Changelog
 
 0.1.0 — 2026-11-29 — First draft; server-first roadmap S0–S7 and per-piece roadmaps.
+0.1.1 — 2026-11-29 — Added §0.1 locations (server, harness, vault) per owner.
