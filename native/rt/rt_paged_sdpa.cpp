@@ -14,8 +14,10 @@
 // same values laid out contiguously (gate U-BIT).
 #include "rt_paged_sdpa.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
+#include <vector>
 
 namespace mx = mlx::core;
 
@@ -420,18 +422,21 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
                      float scale, const PagedSdpaSelect& sel, mx::StreamOrDevice s) {
     if (sel.kind == PagedSdpaSelect::kUnsupported) throw std::invalid_argument("paged_sdpa: unsupported shape");
     if (q.ndim() != 3 || new_k.ndim() != 3 || new_v.shape() != new_k.shape())
-        throw std::invalid_argument("paged_sdpa: q [Hq,L,D], new_k/new_v [Hkv,L,D]");
+        throw std::invalid_argument("paged_sdpa: q [Hq,L,D], new_k/new_v [Hkv,n_new,D]");
     const int Hq = q.shape(0), L = q.shape(1), D = q.shape(2);
-    const int Hkv = new_k.shape(0);
-    if (new_k.shape(1) != L || new_k.shape(2) != D || Hkv <= 0 || Hq % Hkv != 0 || L < 1 || L > 8)
+    const int Hkv = new_k.shape(0), n_new = new_k.shape(1);
+    // The L query rows are the last L of the n_new new tokens (causal offset N - L + row).
+    if (n_new < L || new_k.shape(2) != D || Hkv <= 0 || Hq % Hkv != 0 || L < 1 || L > 8)
         throw std::invalid_argument("paged_sdpa: shape mismatch");
     if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 || kv.pool->dtype() != mx::bfloat16 ||
         kv.block_table->dtype() != mx::uint32)
         throw std::invalid_argument("paged_sdpa: bf16 q/k/v/pool and uint32 block table required");
     const int gqa = Hq / Hkv;
-    const uint32_t N = kv.ctx + uint32_t(L);
+    const uint32_t N = kv.ctx + uint32_t(n_new);
+    // meta[6] is the new-token row stride of new_k/new_v (n_new); the kernels take the
+    // query-row count from the grid. For S1 calls n_new == L.
     const uint32_t meta_vals[8] = {N, kv.ctx, kv.page_tokens, kv.page_floats, kv.slot_base,
-                                   uint32_t(Hkv), uint32_t(L), uint32_t(gqa)};
+                                   uint32_t(Hkv), uint32_t(n_new), uint32_t(gqa)};
     mx::array meta(meta_vals, mx::Shape{8}, mx::uint32);
     mx::array sc(&scale, mx::Shape{1}, mx::float32);
     const bool causal = L > 1;
@@ -451,6 +456,32 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
     return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, L, D}}, {mx::bfloat16}, {Hq * 1024, L, 1},
                            {1024, 1, 1}, {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt, false,
                            s)[0];
+}
+
+int paged_sdpa_group_rows(int Hq, int Hkv) {
+    if (Hkv <= 0 || Hq % Hkv != 0) return 0;
+    return std::min(8, 32 / (Hq / Hkv));
+}
+
+mx::array paged_sdpa_grouped(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
+                             const PagedKvView& kv, float scale, const std::string& arch, mx::StreamOrDevice s) {
+    if (q.ndim() != 3 || new_k.ndim() != 3 || new_k.shape(1) != q.shape(1))
+        throw std::invalid_argument("paged_sdpa_grouped: q [Hq,L,D], new_k/new_v [Hkv,L,D]");
+    const int Hq = q.shape(0), L = q.shape(1), D = q.shape(2), Hkv = new_k.shape(0);
+    const int g = paged_sdpa_group_rows(Hq, Hkv);
+    if (g <= 0) throw std::invalid_argument("paged_sdpa_grouped: bad head counts");
+    std::vector<mx::array> outs;
+    for (int r0 = 0; r0 < L; r0 += g) {
+        const int r1 = std::min(L, r0 + g);
+        const auto sel = paged_sdpa_select(arch, int(kv.ctx) + r1, Hq, Hkv, r1 - r0, D);
+        if (sel.kind == PagedSdpaSelect::kUnsupported)
+            throw std::invalid_argument("paged_sdpa_grouped: unsupported row group");
+        auto qg = mx::slice(q, {0, r0, 0}, {Hq, r1, D}, s);
+        auto kg = mx::slice(new_k, {0, 0, 0}, {Hkv, r1, D}, s);
+        auto vg = mx::slice(new_v, {0, 0, 0}, {Hkv, r1, D}, s);
+        outs.push_back(paged_sdpa(qg, kg, vg, kv, scale, sel, s));
+    }
+    return outs.size() == 1 ? outs[0] : mx::concatenate(outs, 1, s);
 }
 
 }  // namespace rt

@@ -36,11 +36,23 @@ struct PagedKvView {
     uint32_t slot_base;                   // element offset of this layer's slot in a page
 };
 
-// q: [Hq, L, D] bf16; new_k/new_v: [Hkv, L, D] bf16. Returns [Hq, L, D] bf16.
+// q: [Hq, L, D] bf16; new_k/new_v: [Hkv, n_new, D] bf16 with n_new >= L (the query rows are the
+// last L of the n_new new tokens; for S1 n_new == L). Returns [Hq, L, D] bf16.
 // Causal over the L new rows when L > 1 (MLX's vector rule). Throws
 // std::invalid_argument when sel.kind == kUnsupported or shapes disagree.
 mlx::core::array paged_sdpa(const mlx::core::array& q, const mlx::core::array& new_k,
                             const mlx::core::array& new_v, const PagedKvView& kv, float scale,
                             const PagedSdpaSelect& sel, mlx::core::StreamOrDevice s = {});
+
+// S1V (design §7): rows per causal group so each group is a vector-kernel shape
+// (min(8, 32 / gqa)); 0 if the head counts are invalid.
+int paged_sdpa_group_rows(int Hq, int Hkv);
+
+// S1V: q [Hq, L, D] with new_k/new_v [Hkv, L, D] (the L new tokens), any L >= 1. Rows are split
+// into consecutive causal groups of paged_sdpa_group_rows rows; group [r0, r1) attends to keys
+// [0, ctx + r1) through paged_sdpa with its own MLX-mirrored selection. Returns [Hq, L, D] bf16.
+mlx::core::array paged_sdpa_grouped(const mlx::core::array& q, const mlx::core::array& new_k,
+                                    const mlx::core::array& new_v, const PagedKvView& kv, float scale,
+                                    const std::string& arch, mlx::core::StreamOrDevice s = {});
 
 }  // namespace rt

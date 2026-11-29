@@ -103,3 +103,42 @@ impl<'a> Direct<'a> {
         Ok(res)
     }
 }
+
+#[allow(dead_code)]
+impl<'a> Direct<'a> {
+    /// One single-sequence plan with speculative drafts: query `toks`, verify `drafts`. Context
+    /// advances by `toks.len()` + accepted drafts. Returns (accepted drafts + bonus token,
+    /// accepted count, final-row logits when `emit`).
+    pub async fn step_drafts(&mut self, s: &mut Seq, toks: &[u32], drafts: &[u32], emit: bool)
+        -> Res<(Vec<u32>, u32, Option<Vec<f32>>)> {
+        let need = pages_needed(s.ctx, (toks.len() + drafts.len()) as u32, self.page_tokens) as usize;
+        if need > s.pages.len() {
+            let extra = self.e.alloc_pages((need - s.pages.len()) as u32)?;
+            s.pages.extend(extra);
+        }
+        let out = s.cur.map_or(0, |i| 1 - i);
+        let step = SeqStep {
+            seq_id: s.id,
+            tokens: toks.to_vec(),
+            context_len: s.ctx,
+            pages: s.pages.clone(),
+            snapshot_in: s.cur.map(|i| s.snaps[i]),
+            snapshot_out: Some(s.snaps[out]),
+            sample: Sampling::Greedy,
+            drafts: drafts.to_vec(),
+            emit_logits: emit,
+            embed_spans: Vec::new(),
+        };
+        self.plan_id += 1;
+        let plan = StepPlan::build(self.plan_id, Mode::Deterministic, vec![step], &self.limits).map_err(|e| format!("{e:?}"))?;
+        let r = self.e.run(&plan).await?;
+        let o = r.seqs.iter().find(|o| o.seq_id == s.id).ok_or("missing seq result")?;
+        if o.status != abi::RT_OK {
+            return Err(format!("seq {} status {}", s.id, o.status).into());
+        }
+        s.snaps[out] = o.snapshot_out;
+        s.cur = Some(out);
+        s.ctx += toks.len() as u32 + o.accepted_drafts;
+        Ok((o.tokens.clone(), o.accepted_drafts, o.logits.clone()))
+    }
+}

@@ -5,6 +5,10 @@
 //!   rt_s1_gates compare <a> <b>                      -> bitwise comparison of two traces (E-ID verdict)
 //!   RT_MLX_PROFILE=1 rt_s1_gates timing <ckpt> <LC8k|LC32k>  -> one sequence: chunked prefill + 16 decode
 //!                                                     steps; RT_PROFILE lines on stderr (gate T, H-S1b)
+//!   rt_s1_gates verify <ckpt> <label> <short|long>   -> evidence/rt-s1/<label>/verify.json (amendment A2, E-V)
+//!   rt_s1_gates compare-verify <a> <b>               -> E-V verdict (tokens, accepted, logits NRMSE <= 2e-3)
+//!   RT_MLX_PROFILE=1 rt_s1_gates verify-timing <ckpt> <LC8k|LC32k>  -> prefill + 16 verify steps with D = 8
+//!                                                     (drafts = 8 copies of the query token; gate T-V)
 //!
 //! Arms are selected by environment per process: arm B = RT_MLX_PAGED_METAL unset, arm S1 =
 //! RT_MLX_PAGED_METAL=1. A trace runs each prompt in its own sequence: chunked prefill (2048-token
@@ -207,6 +211,144 @@ async fn timing(dir: &Path, id: &str) -> Res<()> {
     Ok(())
 }
 
+/// Reference greedy sequence of arm B for one prompt: prefill token then decode tokens.
+fn reference_tokens(which: &str, id: &str) -> Res<Vec<u32>> {
+    let label = if which == "short" { "B_short" } else { "B_long" };
+    let t: Value = serde_json::from_str(&std::fs::read_to_string(Path::new(EV).join(label).join("trace.json"))?)?;
+    let p = t["prompts"].as_array().ok_or("prompts")?.iter().find(|p| p["id"] == json!(id)).ok_or("prompt")?;
+    let mut out = Vec::new();
+    for s in p["steps"].as_array().ok_or("steps")? {
+        let toks: Vec<u32> = serde_json::from_value(s["tokens"].clone())?;
+        out.push(*toks.last().ok_or("empty step")?);
+    }
+    Ok(out)
+}
+
+/// Gate E-V (amendment A2): verify steps with drafts from arm B's frozen greedy trace.
+async fn verify(dir: &Path, label: &str, which: &str) -> Res<()> {
+    let (prompts, _) = prompt_set(which)?;
+    let ids: &[&str] = if which == "short" { &["P5", "P5x20"] } else { &["LC8k", "LC32k"] };
+    let max_ctx = prompts.iter().map(|(_, ids)| ids.len()).max().unwrap_or(0) + 64;
+    let (e, model) = engine(dir, (max_ctx / 16 + 8) as u32)?;
+    let mut d = Direct::new(&e, &model);
+    let out_dir = PathBuf::from(EV).join(label);
+    std::fs::create_dir_all(&out_dir)?;
+    let mut recs = Vec::new();
+    let mut seq_id = 5000u64;
+    for id in ids {
+        let ids_p = prompts.iter().find(|(p, _)| p == id).ok_or("prompt")?.1.clone();
+        let reference = reference_tokens(which, id)?;
+        for nd in [4usize, 8] {
+            for scenario in ["accept", "reject"] {
+                seq_id += 1;
+                let mut s = d.open(seq_id)?;
+                let chunks: Vec<Vec<u32>> = ids_p.chunks(PREFILL_CHUNK).map(|c| c.to_vec()).collect();
+                let n = chunks.len();
+                let mut last = 0u32;
+                for (ci, c) in chunks.into_iter().enumerate() {
+                    let r = d.step(&mut [&mut s], &[c], false).await?;
+                    if ci + 1 == n {
+                        last = *r.tokens[0].last().ok_or("no token")?;
+                    }
+                }
+                let mut pos = 0usize; // index in `reference` of the last committed token
+                let mut steps = Vec::new();
+                for k in 0..4 {
+                    if pos + nd >= reference.len() {
+                        break;
+                    }
+                    let mut drafts: Vec<u32> = reference[pos + 1..pos + 1 + nd].to_vec();
+                    if scenario == "reject" {
+                        drafts[2] = if drafts[2] == 0 { 1 } else { 0 };
+                    }
+                    let (toks, acc, lg) = d.step_drafts(&mut s, &[last], &drafts, true).await?;
+                    let lg = lg.unwrap_or_default();
+                    let bytes: Vec<u8> = lg.iter().flat_map(|x| x.to_le_bytes()).collect();
+                    let fname = format!("{id}_d{nd}_{scenario}_step{k}.logits.f32");
+                    std::fs::write(out_dir.join(&fname), &bytes)?;
+                    steps.push(json!({"query": last, "drafts": drafts, "tokens": toks, "accepted": acc,
+                                      "logits_sha256": hex(&Sha256::digest(&bytes)), "logits_file": fname,
+                                      "matches_reference": toks == reference[pos + 1..(pos + 1 + toks.len()).min(reference.len())].to_vec()}));
+                    pos += acc as usize + 1;
+                    last = *toks.last().ok_or("no token")?;
+                }
+                d.close(s)?;
+                println!("{label} {id} D={nd} {scenario}: {} verify steps", steps.len());
+                recs.push(json!({"id": id, "drafts_per_step": nd, "scenario": scenario, "steps": steps}));
+            }
+        }
+    }
+    let meta = json!({"label": label, "set": which,
+        "RT_MLX_PAGED_METAL": std::env::var("RT_MLX_PAGED_METAL").unwrap_or_default(),
+        "RT_MLX_PAGED_VERIFY": std::env::var("RT_MLX_PAGED_VERIFY").unwrap_or_default(), "runs": recs});
+    std::fs::write(out_dir.join("verify.json"), serde_json::to_string_pretty(&meta)? + "\n")?;
+    Ok(())
+}
+
+fn read_f32(p: &Path) -> Res<Vec<f32>> {
+    let b = std::fs::read(p)?;
+    Ok(b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+}
+
+fn compare_verify(a: &str, b: &str) -> Res<()> {
+    let read = |l: &str| -> Res<Value> { Ok(serde_json::from_str(&std::fs::read_to_string(Path::new(EV).join(l).join("verify.json"))?)?) };
+    let (ta, tb) = (read(a)?, read(b)?);
+    let ra = ta["runs"].as_array().ok_or("runs")?;
+    let rb = tb["runs"].as_array().ok_or("runs")?;
+    let mut all = ra.len() == rb.len() && !ra.is_empty();
+    let mut per = Vec::new();
+    let mut max_nrmse = 0f64;
+    for (x, y) in ra.iter().zip(rb) {
+        let sx = x["steps"].as_array().ok_or("steps")?;
+        let sy = y["steps"].as_array().ok_or("steps")?;
+        let mut ok = sx.len() == sy.len() && !sx.is_empty();
+        let mut worst = 0f64;
+        for (u, v) in sx.iter().zip(sy) {
+            ok &= u["tokens"] == v["tokens"] && u["accepted"] == v["accepted"] && u["drafts"] == v["drafts"];
+            let la = read_f32(&Path::new(EV).join(a).join(u["logits_file"].as_str().ok_or("f")?))?;
+            let lb = read_f32(&Path::new(EV).join(b).join(v["logits_file"].as_str().ok_or("f")?))?;
+            let (mut se, mut ss) = (0f64, 0f64);
+            for (p, q) in la.iter().zip(&lb) {
+                se += (f64::from(*q) - f64::from(*p)).powi(2);
+                ss += f64::from(*p).powi(2);
+            }
+            let nrmse = if ss > 0.0 { (se / ss).sqrt() } else { 0.0 };
+            worst = worst.max(nrmse);
+            ok &= la.len() == lb.len() && nrmse <= 2e-3;
+        }
+        max_nrmse = max_nrmse.max(worst);
+        all &= ok;
+        per.push(json!({"id": x["id"], "drafts_per_step": x["drafts_per_step"], "scenario": x["scenario"],
+                        "steps": sx.len(), "pass": ok, "max_logits_nrmse": worst}));
+    }
+    let verdict = json!({"gate": "E-V", "a": a, "b": b, "runs": per, "max_logits_nrmse": max_nrmse, "pass": all});
+    std::fs::write(Path::new(EV).join(format!("compare_verify_{a}_{b}.json")), serde_json::to_string_pretty(&verdict)? + "\n")?;
+    println!("{verdict}");
+    Ok(())
+}
+
+/// Gate T-V workload: prefill, then 16 verify steps with D = 8 drafts (8 copies of the query token).
+async fn verify_timing(dir: &Path, id: &str) -> Res<()> {
+    let (prompts, _) = prompt_set("long")?;
+    let ids = prompts.iter().find(|(p, _)| p == id).ok_or("prompt id")?.1.clone();
+    let (e, model) = engine(dir, ((ids.len() + 256) / 16 + 8) as u32)?;
+    let mut d = Direct::new(&e, &model);
+    let mut s = d.open(4343)?;
+    let mut last = 0u32;
+    for c in ids.chunks(PREFILL_CHUNK) {
+        let r = d.step(&mut [&mut s], &[c.to_vec()], false).await?;
+        last = *r.tokens[0].last().ok_or("no token")?;
+    }
+    eprintln!("RT_S1_TIMING_DECODE_BEGIN id={id} ctx={} verify_drafts=8", ids.len());
+    for _ in 0..16 {
+        let (toks, _, _) = d.step_drafts(&mut s, &[last], &[last; 8], false).await?;
+        last = *toks.last().ok_or("no token")?;
+    }
+    eprintln!("RT_S1_TIMING_DECODE_END id={id}");
+    d.close(s)?;
+    Ok(())
+}
+
 fn compare(a: &str, b: &str) -> Res<()> {
     let read = |l: &str| -> Res<Value> { Ok(serde_json::from_str(&std::fs::read_to_string(Path::new(EV).join(l).join("trace.json"))?)?) };
     let (ta, tb) = (read(a)?, read(b)?);
@@ -245,7 +387,10 @@ async fn main() {
         (Some("trace"), Some(d), Some(l), Some(w)) => trace(Path::new(d), l, w).await,
         (Some("compare"), Some(a), Some(b), _) => compare(a, b),
         (Some("timing"), Some(d), Some(id), _) => timing(Path::new(d), id).await,
-        _ => Err("usage: rt_s1_gates (long-prompts <ckpt> <preprints_dir> | trace <ckpt> <label> <short|long> | compare <a> <b> | timing <ckpt> <LC8k|LC32k>)".into()),
+        (Some("verify"), Some(d), Some(l), Some(w)) => verify(Path::new(d), l, w).await,
+        (Some("compare-verify"), Some(a), Some(b), _) => compare_verify(a, b),
+        (Some("verify-timing"), Some(d), Some(id), _) => verify_timing(Path::new(d), id).await,
+        _ => Err("usage: rt_s1_gates (long-prompts <ckpt> <preprints_dir> | trace <ckpt> <label> <short|long> | compare <a> <b> | timing <ckpt> <LC8k|LC32k> | verify <ckpt> <label> <short|long> | compare-verify <a> <b> | verify-timing <ckpt> <LC8k|LC32k>)".into()),
     };
     if let Err(e) = r {
         eprintln!("error: {e}");
