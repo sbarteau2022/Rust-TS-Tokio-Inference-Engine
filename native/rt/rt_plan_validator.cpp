@@ -206,10 +206,12 @@ void validate_plan(const OwnedPlan& plan, const ModelShape& model, const PoolSha
             invalid(seq_field(i, "context_len") + ": context_len + query_len = " +
                     std::to_string(total) + " overflows uint32 positions");
         }
-        const uint64_t want_blocks = ceil_div(total, pool.page_tokens);
+        // Accepted drafts commit K/V after the query tokens, so the blocks must cover
+        // context_len + query_len + draft_count (the executor writes up to context + query + accepted).
+        const uint64_t want_blocks = ceil_div(total + s.draft_count, pool.page_tokens);
         if (s.block_count != want_blocks) {
             invalid(seq_field(i, "block_count") + ": " + std::to_string(s.block_count) +
-                    ", expected ceil((context_len + query_len) / page_tokens) = " +
+                    ", expected ceil((context_len + query_len + draft_count) / page_tokens) = " +
                     std::to_string(want_blocks));
         }
         if (uint64_t(s.block_offset) + s.block_count > table_len) {

@@ -225,17 +225,19 @@ impl StepPlan {
                 ));
             }
 
-            // pages: count
-            let needed = span.div_ceil(page_tokens);
+            // pages: count. Accepted drafts commit K/V after the query tokens, so the pages must cover
+            // context + query + drafts (the executor writes up to context + query + accepted).
+            let needed = (span + s.drafts.len() as u64).div_ceil(page_tokens);
             if s.pages.len() as u64 != needed {
                 return Err(err(
                     at,
                     "pages",
                     format!(
-                        "{} pages given, ceil(({} + {}) / {}) = {needed} required",
+                        "{} pages given, ceil(({} + {} + {} drafts) / {}) = {needed} required",
                         s.pages.len(),
                         s.context_len,
                         s.tokens.len(),
+                        s.drafts.len(),
                         limits.page_tokens
                     ),
                 ));
@@ -833,10 +835,16 @@ mod tests {
     fn draft_rules() {
         let mut a = seq(1, 1, 0);
         a.drafts = vec![1; 16];
+        // Pages must cover context + query + drafts (accepted drafts commit K/V).
+        a.pages = (0..(1u32 + 16).div_ceil(4)).map(pg).collect();
         assert!(build(vec![a.clone()], &limits()).is_ok());
+        let mut short = a.clone();
+        short.pages.pop();
+        rejects(vec![short], &limits(), Some(0), "pages");
         a.drafts = vec![1; 17];
         rejects(vec![a.clone()], &limits(), Some(0), "drafts");
         a.drafts = vec![100];
+        a.pages = (0..(1u32 + 1).div_ceil(4)).map(pg).collect();
         rejects(vec![a], &limits(), Some(0), "drafts");
     }
 

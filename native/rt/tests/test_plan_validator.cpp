@@ -128,9 +128,22 @@ RT_TEST(valid_seeded_sampling_and_drafts) {
     f.drafts.assign(kMaxDrafts + 2, 7);
     f.seqs[0].draft_offset = 2;
     f.seqs[0].draft_count = kMaxDrafts;  // exactly at the limit, ends at draft_token_count
+    // Blocks must cover context + query + drafts: ceil((8 + 3 + kMaxDrafts) / 4) fresh pages for seq 0.
+    const uint32_t need = (8 + 3 + kMaxDrafts + 3) / 4;
+    f.seqs[0].block_offset = uint32_t(f.table.size());
+    f.seqs[0].block_count = need;
+    for (uint32_t b = 0; b < need; ++b) f.table.push_back({20 + b, 1});
     f.seqs[1].draft_offset = uint32_t(f.drafts.size());  // empty range at the end
     f.seqs[2].emit_logits = 1;
     validate(f);
+}
+
+// Accepted drafts commit K/V after the query tokens; blocks sized for context + query only are rejected.
+RT_TEST(rejects_drafts_without_blocks) {
+    REJECTS({
+        f.drafts.assign(4, 7);
+        f.seqs[0].draft_count = 4;  // 8 + 3 + 4 = 15 tokens need 4 blocks; the fixture gives 3
+    });
 }
 
 RT_TEST(valid_greedy_ignores_sampling_params) {

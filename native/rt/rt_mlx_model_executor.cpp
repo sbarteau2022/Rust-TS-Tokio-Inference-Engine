@@ -503,11 +503,17 @@ private:
         } else if (kv_pool && block_table_u32) {
             // S1 (docs/RT_S1_PAGED_DECODE_DESIGN.md): MLX's vector SDPA kernels reading the
             // paged pool through the block table; bitwise equal to the gather path (U-BIT).
+            // S1V (design section 7, amendment A2): shapes MLX does not route to its vector kernels
+            // run as causal row groups through the same paged kernel.
             const auto sel = rt::paged_sdpa_select(arch_, int(ctx) + L, Hq, Hkv, L, D);
             const rt::PagedKvView view{kv_pool, block_table_u32, ctx, layout_.page_tokens,
                                        uint32_t(layout_.page_floats()), uint32_t(kv_base)};
-            auto o = rt::paged_sdpa(mx::reshape(q, {Hq, L, D}, *s_), mx::reshape(k, {Hkv, L, D}, *s_),
-                                    mx::reshape(v, {Hkv, L, D}, *s_), view, Ld.attn_scale, sel, *s_);
+            auto qr = mx::reshape(q, {Hq, L, D}, *s_);
+            auto kr = mx::reshape(k, {Hkv, L, D}, *s_);
+            auto vr = mx::reshape(v, {Hkv, L, D}, *s_);
+            auto o = sel.kind != rt::PagedSdpaSelect::kUnsupported
+                         ? rt::paged_sdpa(qr, kr, vr, view, Ld.attn_scale, sel, *s_)
+                         : rt::paged_sdpa_grouped(qr, kr, vr, view, Ld.attn_scale, arch_, *s_);
             y = mx::reshape(mx::transpose(mx::reshape(o, {1, Hq, L, D}, *s_), {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
         } else {
             auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
@@ -584,7 +590,7 @@ private:
         auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         const auto t_start = clk::now();
         double gather_ms = 0.0, state_ms = 0.0;
-        uint32_t attn_paged = 0, attn_gather = 0, attn_foscar = 0;  // per-step attention mode counts
+        uint32_t attn_paged = 0, attn_gather = 0, attn_foscar = 0, attn_paged_verify = 0;  // per-step attention mode counts
         uint64_t bytes_in = 0, bytes_out = 0;
 
         if (kv_mode_foscar_qdot_ && foscar_kv_.size() != layout_.slots.size()) {
@@ -650,10 +656,14 @@ private:
                 const KvSlot& kv_s = layout_.slots[slot];
                 const int Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
                 const bool foscar_layer = (can_foscar_decode && D <= 256 && (D % 8) == 0);
-                const bool paged_layer =
+                const bool s1_layer =
                     (!foscar_layer && can_paged_decode &&
                      rt::paged_sdpa_select(arch_, int(ctx + L), int(Ld.q_heads), Hkv, int(L), D).kind !=
                          rt::PagedSdpaSelect::kUnsupported);
+                const bool s1v_layer = (!foscar_layer && !s1_layer && can_paged_decode && use_paged_verify_ &&
+                                        L >= 5 && L <= 16 &&
+                                        rt::paged_sdpa_group_rows(int(Ld.q_heads), Hkv) > 0);
+                const bool paged_layer = s1_layer || s1v_layer;
                 std::optional<mx::array> pk, pv;
                 if (ctx > 0 && !foscar_layer && !paged_layer) {
                     const auto tg = clk::now();
@@ -676,6 +686,7 @@ private:
                     gather_ms += ms(tg, clk::now());
                 }
                 if (foscar_layer) ++attn_foscar;
+                else if (s1v_layer) ++attn_paged_verify;
                 else if (paged_layer) ++attn_paged;
                 else ++attn_gather;
                 mx::array nk = h, nv = h;
@@ -783,6 +794,8 @@ private:
                 const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[o.layer])];
                 const uint32_t Hkv = Ld.kv_heads, D = Ld.head_dim;
                 const uint32_t first_b = ctx / P, last_b = (ctx + commit_len - 1) / P;
+                if (last_b >= s.block_count)
+                    fail(RT_INVALID_ARGUMENT, "execute: committed K/V would exceed the sequence's pages");
                 for (uint32_t b = first_b; b <= last_b; ++b) {
                     const uint32_t t0 = std::max(ctx, b * P);
                     const uint32_t t1 = std::min(ctx + commit_len, (b + 1) * P);
@@ -897,11 +910,11 @@ private:
             std::fprintf(stderr,
                          "RT_PROFILE seq=%llu ctx=%u L=%u gather_kv_ms=%.3f read_state_ms=%.3f build_ms=%.3f "
                          "eval_ms=%.3f writeback_ms=%.3f sample_ms=%.3f host_bytes_in=%llu host_bytes_out=%llu "
-                         "attn_paged=%u attn_gather=%u attn_foscar=%u\n",
+                         "attn_paged=%u attn_gather=%u attn_foscar=%u attn_paged_verify=%u\n",
                          (unsigned long long)s.seq_id, ctx, L, gather_ms, state_ms,
                          ms(t_start, t_built) - gather_ms - state_ms, ms(t_built, t_evaled), ms(t_evaled, t_written),
                          ms(t_written, t_end), (unsigned long long)bytes_in, (unsigned long long)bytes_out, attn_paged,
-                         attn_gather, attn_foscar);
+                         attn_gather, attn_foscar, attn_paged_verify);
         }
     }
 
@@ -1176,6 +1189,8 @@ private:
         if (const auto* a = std::get_if<std::string>(&it->second)) return *a;
         return std::string();
     }();
+    // S1V opt-in (amendment A2): requires RT_MLX_PAGED_METAL=1 as well.
+    bool use_paged_verify_ = std::getenv("RT_MLX_PAGED_VERIFY") != nullptr && std::string(std::getenv("RT_MLX_PAGED_VERIFY")) == "1";
     bool use_paged_metal_ = std::getenv("RT_MLX_PAGED_METAL") != nullptr && std::string(std::getenv("RT_MLX_PAGED_METAL")) == "1";
     bool kv_mode_foscar_qdot_ = std::getenv("RT_MLX_KV_MODE") != nullptr && std::string(std::getenv("RT_MLX_KV_MODE")) == "foscar_qdot";
     float ffd_delta_ = (std::getenv("RT_MLX_FFD_DELTA") != nullptr) ? std::strtof(std::getenv("RT_MLX_FFD_DELTA"), nullptr) : 0.0f;
