@@ -163,10 +163,14 @@ async fn trace(dir: &Path, label: &str, which: &str) -> Res<()> {
             }
         }
         let mut final_bytes = Vec::new();
-        for _ in 0..decode_steps {
+        let save_all = std::env::var("RT_S1_SAVE_ALL_LOGITS").as_deref() == Ok("1");
+        for di in 0..decode_steps {
             let r = d.step(&mut [&mut s], &[next.clone()], true).await?;
             let lg = r.logits[0].clone().unwrap_or_default();
             final_bytes = lg.iter().flat_map(|x| x.to_le_bytes()).collect();
+            if save_all {
+                std::fs::write(out_dir.join(format!("{id}.decode{di}.logits.f32")), &final_bytes)?;
+            }
             steps.push(json!({"kind": "decode", "tokens": r.tokens[0], "logits_sha256": hex(&Sha256::digest(&final_bytes))}));
             next = r.tokens[0].clone();
         }
