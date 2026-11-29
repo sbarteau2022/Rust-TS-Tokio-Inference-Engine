@@ -1,0 +1,77 @@
+---
+title: "Preregistration: S1 paged split-K decode attention"
+document_type: preregistration
+version: 1.0.0
+date: 2026-11-29
+status: "FROZEN on commit. Changes only by dated amendment with new arm IDs."
+design: RT_S1_PAGED_DECODE_DESIGN.md 0.1.0
+---
+
+# Question
+
+Does decode attention that reads the paged K/V pool directly through the block table (S1, the paged port of MLX's vector SDPA kernels) give outputs bitwise equal to Arm B, while removing Arm B's per-step gather-and-concatenate cost?
+
+# Fixed setup
+
+- **Hardware and software:** Apple M5 Pro 48 GB, macOS 27.2.1, MLX 0.32.5 (vendored), branch `rt-v3-metal41-splitkv`. The commit is recorded in each receipt.
+- **Model:** `~/models/Qwen3.6Cyber`.
+  - Shape is read at discovery: 16 query heads, 2 KV heads, head_dim 256, full-attention layers as listed in its config.
+  - The device architecture string comes from `mx::metal::device_info()` and is recorded.
+- **Environment gate:** the same as `RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md`. A run that fails it is ENV-INVALID and is never reported as a result:
+  - AC power;
+  - 1-minute load average < 3.0;
+  - no process above 50% CPU, checked at start and end.
+
+# Prompt sets (real text; hashes recorded before any S1 code runs)
+
+- **Short:** P1–P8 from `evidence/rt-moe-e2e/prompts.json` (sha256 `4072048e…2a62`), and P5x5 and P5x20 from `evidence/rt-v3/prompts_v3.json` (sha256 `2b030ca9…7028`).
+- **Long:** LC8k and LC32k, built once and written to `evidence/rt-s1/prompts_long.json` with their sha256 before any S1 run.
+  - Source: the extracted text of the public preprint `2607.05147-DSpark.pdf` in the research vault (pdftotext, UTF-8).
+  - Tokenized with the model's tokenizer and truncated to exactly 8192 and 32768 tokens. If the text is too short, it is concatenated with the next public vault preprints in alphabetical filename order until the length is reached.
+
+# Arms
+
+| ID | Selection | Attention path |
+|---|---|---|
+| B | default | Arm B: `mx::take` gather, transpose, concatenate, `mx::fast::scaled_dot_product_attention` |
+| S1 | `RT_MLX_PAGED_METAL=1` | Paged port of `sdpa_vector` / `sdpa_vector_2pass_1` + `_2`, with kernel and `blocks` selected as MLX does |
+
+Old Arm C (`c_paged_decode_`) is removed in the same change (owner decision D7) and is not measured.
+
+# Gates
+
+**U-BIT (unit; COMPONENT-TESTED level).** `native/rt/tests/test_paged_decode.cpp`.
+- Compare S1's kernel output with `mx::fast::scaled_dot_product_attention` on the same values, laid out contiguously. They must be bitwise equal at every point of this grid:
+  - ctx ∈ {1, 15, 16, 17, 1023, 1024, 4095, 4096, 8192, 8193, 32768, 131072};
+  - L ∈ {1, 2, 8};
+  - page placement: identity, reversed, and seeded shuffle.
+- **Data.** The bitwise check is exact whatever the values, so it is a unit test, not a benchmark:
+  - required: real K/V and Q captured from one Qwen3.6Cyber prefill of LC8k (layer 3, first full-attention slot);
+  - additionally: seeded values for the ctx points beyond the capture, as unit scaffolding.
+- **Fail:** any bit differs.
+
+**E-ID (engine; LIVE-MEASURED).**
+- Run greedily on all prompts: prefill, then 32 decode tokens (short set) or 16 (long set), in a fresh engine per arm.
+- **Pass:** for every prompt, every generated token and the final-row logits of every step are bitwise equal between B and S1.
+- **Fail:** any difference. This is root-caused before any other S1 work.
+- The D7 floor (identical greedy tokens and final-logit NRMSE ≤ 2e-3) can replace this gate only through a dated amendment that names the root-caused reason.
+
+**T (throughput; LIVE-MEASURED).**
+- **Kernel level.** Extend the Split-KV bench harness with arm S1K: the S1 kernel on a pool with shuffled pages, at shape Hq16 / Hkv2 / D256 / L1, modes single and chain32. The method is identical to the frozen Split-KV preregistration (same warmup, rounds and sample counts). Arms B0 and B1 are run alongside S1K in the same process.
+- **Engine level.** Decode step wall time from `RT_MLX_PROFILE=1` on LC8k and LC32k: 16 decode steps × 5 repeats per arm, arm order alternated, median and p10/p90.
+- **H-S1a:** S1K chain32 median ≤ 1.10 × B0 chain32 median at every ctx ≥ 8192. Falsified if it exceeds that at any such ctx.
+- **H-S1b:** S1 decode-step median < B decode-step median on LC8k and on LC32k. Falsified if S1 is not lower on either.
+
+# Decision rule
+
+S1 becomes the engine default only if U-BIT, E-ID and H-S1b all pass. If H-S1a fails but H-S1b passes, S1 still becomes the default, and the kernel-level gap is recorded as open work.
+
+# Known limits stated up front
+
+- Steps with L > 8 (for example a 9-row verify) keep Arm B in S1.
+- No varlen batching in S1.
+- Only the MLX version vendored here is covered. An MLX bump requires re-running U-BIT.
+
+# Changelog
+
+1.0.0 — 2026-11-29 — Frozen before any S1 code was written. The admitted evidence for the problem is run 20261129T212719Z.
