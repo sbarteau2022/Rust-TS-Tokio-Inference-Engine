@@ -845,7 +845,7 @@ mod tests {
     }
 
     /// Reporting entry point (run by scripts/bench/m6_policy_headroom.sh; not part of the normal
-    /// suite because it replays the full W1 workload). Env: M6_SEEDS="201 202 ...", M6_CAP_BLOCKS.
+    /// suite because it replays the full W1 workload). Env: M6_SEEDS="201 202 ...", M6_CAP_BLOCKS, M6_SESSIONS.
     #[test]
     #[ignore]
     fn m6_headroom_report() {
@@ -854,7 +854,10 @@ mod tests {
             Err(_) => DEV_SEEDS.to_vec(),
         };
         let cap: u64 = std::env::var("M6_CAP_BLOCKS").ok().and_then(|x| x.parse().ok()).unwrap_or(NOMINAL_CAP_BLOCKS);
-        let cfg = WorkloadCfg::w1();
+        let mut cfg = WorkloadCfg::w1();
+        if let Some(n) = std::env::var("M6_SESSIONS").ok().and_then(|x| x.parse().ok()) {
+            cfg.sessions = n;
+        }
         let mut rows = Vec::new();
         for s in seeds {
             let r = run_seed(s, &cfg, cap);
