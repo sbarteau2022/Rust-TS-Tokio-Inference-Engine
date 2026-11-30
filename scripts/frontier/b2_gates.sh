@@ -10,7 +10,9 @@ quiet() {  # environment gate of the S1 preregistration, with amendment A1's wai
     local waited=0
     until pmset -g batt | awk 'NR==1' | grep -q "AC Power" \
         && awk -v l="$(sysctl -n vm.loadavg | awk '{print $2}')" 'BEGIN{exit !(l < 3.0)}' \
-        && awk -v c="$(ps -Ao pcpu=,comm= -r | awk 'NR==1{print $1}')" 'BEGIN{exit !(c < 50.0)}'; do
+        && awk -v c="$(ps -Ao pcpu=,comm= -r | awk 'NR==1{print $1}')" 'BEGIN{exit !(c < 50.0)}' \
+        && [ "$(ioreg -r -d 1 -c IOAccelerator | grep -o '"Device Utilization %"=[0-9]*' | head -1 | cut -d= -f2)" -lt 10 ] \
+        && ! pgrep -f "b1_gates.sh" >/dev/null; do
         [ $waited -ge 600 ] && { echo "ENV-INVALID: machine not quiet after 600 s ($(ps -Ao pcpu=,comm= -r | head -1))"; return 1; }
         sleep 10; waited=$((waited + 10))
     done
