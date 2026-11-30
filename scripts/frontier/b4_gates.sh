@@ -34,6 +34,14 @@ unit)
     grep -q "^test result: ok\. [1-9][0-9]* passed" "$LOG"
     echo "unit=PASS"
     ;;
+contract)
+    # Amendment A3: superpage addressing-contract tests (A2) must exist (>= 4) and pass.
+    cargo test "${FEAT[@]}" --lib b4_superpage -- --test-threads=1 2>&1 | grep -E "^test |^test result|FAILED|panicked|^error" | tee "$LOG"
+    if grep -q -E "FAILED|panicked|^error" "$LOG"; then exit 1; fi
+    n=$(grep -c -E "^test .*b4_superpage.* \.\.\. ok" "$LOG")
+    [ "$n" -ge 4 ] || { echo "contract: only $n superpage tests"; exit 1; }
+    echo "contract=PASS"
+    ;;
 replay)
     cargo test "${FEAT[@]}" --lib b4_replay -- --nocapture --test-threads=1 2>&1 \
         | grep -E "B4-REPLAY|^test result|FAILED|panicked|^error" | tee "$LOG"
@@ -49,6 +57,7 @@ replay)
         if [ $((c * 100)) -gt $((b * 102)) ]; then echo "TTFT-GUARD-FAIL load=$L candidate=${c}ms baseline=${b}ms"; exit 1; fi
     done
     echo "p99_tbt_ms=$(v 80 candidate p99_tbt_ms)"
+    echo "p99_ttft80_ms=$(v 80 candidate p99_ttft_ms)"
     echo "replay=PASS"
     ;;
 *)
