@@ -303,7 +303,13 @@ pub struct SchedulerCore {
     /// B4 item (e), default off: prefix-hit-aware waiting order.
     prefix_hit_order: bool,
     /// Requests re-queued by preemption at the front of `waiting`.
-    requeued: usize,
+    requeued: BTreeSet<u64>,
+    /// Cached exact-prefix hit pages per waiting request: (cache epoch, pages).
+    hit_cache: BTreeMap<u64, (u64, usize)>,
+    /// Bumped on every change to the block or snapshot caches (lookup results may change).
+    cache_epoch: u64,
+    /// Lookups issued by the hit-order reorder (test observability).
+    hit_recomputes: u64,
     /// Audit only: every evicted block, when enabled.
     eviction_log: Option<Vec<EvictedBlock>>,
 }
@@ -384,7 +390,10 @@ impl SchedulerCore {
             last_plan_id: None,
             srpt_prefill: false,
             prefix_hit_order: false,
-            requeued: 0,
+            requeued: BTreeSet::new(),
+            hit_cache: BTreeMap::new(),
+            cache_epoch: 0,
+            hit_recomputes: 0,
             eviction_log: None,
         })
     }
@@ -519,7 +528,7 @@ impl SchedulerCore {
         let k = pkey(page);
         self.blocks.register_full_block(hash, page);
         self.cached_pages.insert(k, hash);
-        self.hash_page.insert(hash, page);
+        self.cache_epoch += 1; self.hash_page.insert(hash, page);
         self.tick += 1;
         let kind = node.and_then(|n| self.trie.get(&n)).map(|n| n.kind);
         self.meta.insert(k, PageMeta { page, hash: Some(hash), last_access: self.tick, hits: 0, prefix_depth: depth, node, kind });
@@ -527,7 +536,7 @@ impl SchedulerCore {
         self.note_cached(hash, parent, tokens.to_vec(), salt.to_vec(), node);
         let snap = if want_snap {
             let s = self.pop_snap();
-            self.snap_cache.insert(hash, CachedSnap { snap: s, users: 0, last_access: self.tick });
+            self.cache_epoch += 1; self.snap_cache.insert(hash, CachedSnap { snap: s, users: 0, last_access: self.tick });
             Some(s)
         } else {
             None
@@ -703,7 +712,7 @@ impl SchedulerCore {
                     self.cached_pages.insert(k, hash); // policy picked a non-leaf; refuse it
                     continue;
                 }
-                self.hash_page.remove(&hash);
+                self.cache_epoch += 1; self.hash_page.remove(&hash);
                 let meta = self.meta.remove(&k);
                 self.blocks.forget(page);
                 if let Some(log) = self.eviction_log.as_mut() {
@@ -720,7 +729,7 @@ impl SchedulerCore {
                         pi.children = pi.children.saturating_sub(1);
                     }
                 }
-                if let Some(c) = self.snap_cache.remove(&hash) {
+                if let Some(c) = { self.cache_epoch += 1; self.snap_cache.remove(&hash) } {
                     debug_assert_eq!(c.users, 0, "a cached snapshot in use implies its pages are referenced");
                     self.free_snaps.insert(skey(c.snap));
                     self.stats.evicted_snapshots += 1;
@@ -803,18 +812,46 @@ impl SchedulerCore {
             .collect();
         idle.sort();
         for (_, h) in idle.into_iter().take(need) {
-            let c = self.snap_cache.remove(&h).expect("listed above");
+            let c = { self.cache_epoch += 1; self.snap_cache.remove(&h) }.expect("listed above");
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
         }
+    }
+
+    /// Remove a waiting request (new or re-queued by preemption) before admission.
+    /// Returns false when no waiting request has this id.
+    pub fn cancel_waiting(&mut self, id: u64) -> bool {
+        let Some(pos) = self.waiting.iter().position(|r| r.id == id) else {
+            return false;
+        };
+        self.waiting.remove(pos);
+        self.requeued.remove(&id);
+        self.hit_cache.remove(&id);
+        self.paths.remove(&id);
+        self.orig_prompt_len.remove(&id);
+        self.generated_offset.remove(&id);
+        true
     }
 
     /// B4 item (e): stable-sort the non-requeued waiting requests by exact-prefix hit
     /// pages, descending (FCFS on ties). Preempted (requeued) requests stay in front.
     fn reorder_waiting_by_hits(&mut self) {
         let n = self.waiting.len();
-        let skip = self.requeued.min(n);
-        let mut keyed: Vec<(usize, usize)> = (skip..n).map(|i| (self.lookup(&self.waiting[i]).1.len(), i)).collect();
+        let skip = self.waiting.iter().take_while(|r| self.requeued.contains(&r.id)).count();
+        let mut keyed: Vec<(usize, usize)> = Vec::with_capacity(n - skip);
+        for i in skip..n {
+            let id = self.waiting[i].id;
+            let hits = match self.hit_cache.get(&id) {
+                Some(&(epoch, h)) if epoch == self.cache_epoch => h,
+                _ => {
+                    self.hit_recomputes += 1;
+                    let h = self.lookup(&self.waiting[i]).1.len();
+                    self.hit_cache.insert(id, (self.cache_epoch, h));
+                    h
+                }
+            };
+            keyed.push((hits, i));
+        }
         keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let mut slots: Vec<Option<Request>> = self.waiting.drain(..).map(Some).collect();
         let mut out: VecDeque<Request> = VecDeque::with_capacity(n);
@@ -904,7 +941,8 @@ impl SchedulerCore {
             }
             committed_pages += need_pages;
             let req = self.waiting.pop_front().expect("peeked");
-            self.requeued = self.requeued.saturating_sub(1);
+            self.requeued.remove(&req.id);
+            self.hit_cache.remove(&req.id);
             let own_snaps: Vec<rt_snapshot_ref> = (0..need_snaps).map(|_| self.pop_snap()).collect();
             self.tick += 1;
             for &p in &hit_pages {
@@ -962,7 +1000,8 @@ impl SchedulerCore {
         let off = self.generated_offset.entry(seq.req.id).or_insert(0);
         *off += seq.generated;
         let remaining = seq.req.max_new_tokens.saturating_sub(seq.generated).max(1);
-        self.requeued += 1;
+        self.requeued.insert(seq.req.id);
+        self.hit_cache.remove(&seq.req.id);
         self.waiting.push_front(Request {
             id: seq.req.id,
             prompt: seq.tokens,
@@ -1186,7 +1225,7 @@ impl SchedulerCore {
                 self.blocks.register_full_block(h, page);
                 self.blocks.acquire(page);
                 self.cached_pages.insert(k, h);
-                self.hash_page.insert(h, page);
+                self.cache_epoch += 1; self.hash_page.insert(h, page);
                 self.tick += 1;
                 self.meta.insert(
                     k,
@@ -1301,7 +1340,7 @@ impl SchedulerCore {
                     let slot = seq.own_snaps.iter().position(|s| *s == cur).expect("current state is owned");
                     seq.own_snaps[slot] = fresh;
                     self.tick += 1;
-                    self.snap_cache.insert(h, CachedSnap { snap: cur, users: 1, last_access: self.tick });
+                    self.cache_epoch += 1; self.snap_cache.insert(h, CachedSnap { snap: cur, users: 1, last_access: self.tick });
                     self.stats.cached_snapshots += 1;
                     if self.persist {
                         self.io.push(IoAction::PersistSnapshot { hash: h, snap: cur });
@@ -1780,6 +1819,94 @@ mod tests {
         assert!(c.observe_step_receipt(p.plan_id() + 1, 100).is_err(), "wrong plan id");
         assert!(c.observe_step_receipt(p.plan_id(), 100).is_ok());
         assert!(c.observe_step_receipt(p.plan_id(), 100).is_err(), "each receipt counts once");
+    }
+
+    #[test]
+    fn b4_prefixhit_cache_lookups_amortized() {
+        let mut c = core(cfg(false, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        for id in 2..=9u64 {
+            let base = 20 * id as u32;
+            c.submit(req(id, (base..base + 12).collect(), 1)).unwrap();
+        }
+        let before = c.hit_recomputes;
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.hit_recomputes - before, 8, "first pass looks up each waiting request once");
+        let before = c.hit_recomputes;
+        c.reorder_waiting_by_hits();
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.hit_recomputes - before, 0, "no cache change: no lookups");
+        c.submit(req(10, (300..312).collect(), 1)).unwrap();
+        let before = c.hit_recomputes;
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.hit_recomputes - before, 1, "only the new arrival is looked up");
+    }
+
+    #[test]
+    fn b4_prefixhit_order_matches_uncached_on_mixed_trace() {
+        let mut c = core(cfg(false, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        let mut b: Vec<u32> = (1..=12).collect();
+        b.push(50);
+        let mut cc: Vec<u32> = (1..=8).collect();
+        cc.extend([60, 61, 62, 63, 64]);
+        let mut d: Vec<u32> = (1..=12).collect();
+        d.push(70);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap(); // no hits
+        c.submit(req(3, b, 1)).unwrap(); // 3 hit blocks
+        c.submit(req(4, (200..=205).collect(), 1)).unwrap(); // no hits
+        c.submit(req(5, cc, 1)).unwrap(); // 2 hit blocks
+        c.submit(req(6, d, 1)).unwrap(); // 3 hit blocks
+        // Uncached reference: look up every waiting request, stable sort by hits descending.
+        let mut keyed: Vec<(usize, u64)> = c.waiting.iter().map(|r| (c.lookup(r).1.len(), r.id)).collect();
+        keyed.sort_by(|a, b| b.0.cmp(&a.0));
+        let expected: Vec<u64> = keyed.iter().map(|k| k.1).collect();
+        assert_eq!(expected, vec![3, 6, 5, 2, 4]);
+        c.set_prefix_hit_order(true);
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.waiting_ids(), expected);
+    }
+
+    #[test]
+    fn b4_prefixhit_requeue_cancel_front() {
+        let mut c = core(cfg(false, false));
+        c.submit(req(1, vec![1, 2, 3], 4)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        let r = fake(&p);
+        c.complete_step(p.plan_id(), &r).unwrap();
+        c.submit(req(2, vec![4, 5, 6], 4)).unwrap();
+        c.preempt(0);
+        assert_eq!(c.waiting_ids(), vec![1, 2]);
+        assert!(c.cancel_waiting(1), "requeued request at the front is cancelled");
+        assert_eq!(c.waiting_ids(), vec![2]);
+        assert!(c.requeued.is_empty());
+        assert!(!c.cancel_waiting(1), "second cancel finds nothing");
+    }
+
+    #[test]
+    fn b4_prefixhit_requeue_preempt_twice_with_arrivals() {
+        let mut c = core(cfg(false, false));
+        c.set_prefix_hit_order(true);
+        c.submit(req(1, vec![1, 2, 3], 4)).unwrap();
+        c.submit(req(2, vec![4, 5, 6], 4)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        let r = fake(&p);
+        c.complete_step(p.plan_id(), &r).unwrap();
+        c.preempt(0); // id 1
+        c.preempt(0); // id 2, now in front of 1
+        assert_eq!(c.waiting_ids(), vec![2, 1], "later preemption goes in front");
+        assert_eq!(c.requeued.len(), 2);
+        c.submit(req(3, vec![7, 8, 9], 4)).unwrap();
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.waiting_ids(), vec![2, 1, 3], "requeued stay in front, arrivals after");
+        assert!(c.cancel_waiting(3));
+        c.submit(req(3, vec![7, 8, 9], 4)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 2, "front requeued request admitted first");
+        assert!(c.waiting_ids().is_empty(), "all three admitted in one pass");
+        assert!(c.requeued.is_empty(), "admission removes every requeued id");
     }
 
     #[test]
