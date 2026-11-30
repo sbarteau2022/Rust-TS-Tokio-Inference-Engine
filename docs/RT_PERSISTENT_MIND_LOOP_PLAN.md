@@ -48,3 +48,14 @@ Detent-style invariant verification, not a tie policy. Every kernel and selectio
 
 ## Order
 B1-B5 continue. Then: R3 decision (owner) -> T-L1/T-L2 -> automaton governors (T-G1..G3) -> objective test (T-G4) -> store/MCP tests (T-P2..P4) -> T-E1.
+
+## Amendment 2026-11-29 (owner): kernel-selection mirror (track B3a, before B3 packed forward)
+- Rust/C++ computes the effective row count (superpage-adjusted) and pins the kernel/path per governor band for quantized matmul and SDPA, as S1 does for decode attention; MLX never re-decides from a transient shape.
+- A small set of pre-warmed, shape-specialized variants exists for the bands actually operated in; the mirror moves in the same discrete steps as the governor.
+- Two levels, both required: (1) per-band determinism: same band -> same kernel -> same bits; (2) R3 verify == decode: every row band that serves decode or verify (L <= 32) uses one row-invariant kernel family (each row reduced in the same order whatever M is), e.g. a batched quantized mat-vec in our own MSL if MLX's qmv/qmm split cannot be pinned to that. Prefill bands may use the throughput kernel (qmm/steel SDPA); they do not need equality with decode.
+Tests:
+- T-K1 selection receipts: per op, the selected kernel id is a function of (band, request) only; logged and asserted across mixed batches.
+- T-K2 per-band determinism: same request inside different batch mixes within one band -> bitwise identical outputs.
+- T-K3 row invariance (L <= 32): quantized matmul and SDPA row r of an M-row call == the same row computed alone, bitwise, M in 1..32.
+- T-K4 warm-up: all band variants compiled before serving; zero JIT compiles during a 1,000-step replay (counter).
+- T-K5 cost: pinned/row-invariant kernels vs MLX default per band; regression budget preregistered per band.
