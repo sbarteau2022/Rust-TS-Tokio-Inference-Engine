@@ -1,0 +1,73 @@
+{
+  "a": "BV_long",
+  "b": "S1V_long",
+  "gate": "E-V",
+  "max_logits_nrmse": 1.4617145305399997,
+  "pass": false,
+  "runs": [
+    {
+      "drafts_per_step": 4,
+      "id": "LC8k",
+      "max_logits_nrmse": 0.024621258495516683,
+      "pass": false,
+      "scenario": "accept",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "LC8k",
+      "max_logits_nrmse": 0.029661086478151532,
+      "pass": false,
+      "scenario": "reject",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "LC8k",
+      "max_logits_nrmse": 0.016650053657657562,
+      "pass": false,
+      "scenario": "accept",
+      "steps": 1
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "LC8k",
+      "max_logits_nrmse": 0.036820223805683935,
+      "pass": false,
+      "scenario": "reject",
+      "steps": 3
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "LC32k",
+      "max_logits_nrmse": 1.4617145305399997,
+      "pass": false,
+      "scenario": "accept",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "LC32k",
+      "max_logits_nrmse": 1.4552757685339985,
+      "pass": false,
+      "scenario": "reject",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "LC32k",
+      "max_logits_nrmse": 1.3070752650756947,
+      "pass": false,
+      "scenario": "accept",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "LC32k",
+      "max_logits_nrmse": 1.4498447827836722,
+      "pass": false,
+      "scenario": "reject",
+      "steps": 4
+    }
+  ]
+}

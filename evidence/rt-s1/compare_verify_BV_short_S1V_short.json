@@ -1,0 +1,73 @@
+{
+  "a": "BV_short",
+  "b": "S1V_short",
+  "gate": "E-V",
+  "max_logits_nrmse": 0.7553248238191853,
+  "pass": false,
+  "runs": [
+    {
+      "drafts_per_step": 4,
+      "id": "P5",
+      "max_logits_nrmse": 0.7553248238191853,
+      "pass": false,
+      "scenario": "accept",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "P5",
+      "max_logits_nrmse": 0.03841626578513605,
+      "pass": false,
+      "scenario": "reject",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "P5",
+      "max_logits_nrmse": 0.038099997744317105,
+      "pass": false,
+      "scenario": "accept",
+      "steps": 3
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "P5",
+      "max_logits_nrmse": 0.024229059551780247,
+      "pass": false,
+      "scenario": "reject",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "P5x20",
+      "max_logits_nrmse": 0.3202788787293221,
+      "pass": false,
+      "scenario": "accept",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "P5x20",
+      "max_logits_nrmse": 0.09817312810055234,
+      "pass": false,
+      "scenario": "reject",
+      "steps": 4
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "P5x20",
+      "max_logits_nrmse": 0.05255836390200903,
+      "pass": false,
+      "scenario": "accept",
+      "steps": 3
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "P5x20",
+      "max_logits_nrmse": 0.0664653289169187,
+      "pass": false,
+      "scenario": "reject",
+      "steps": 4
+    }
+  ]
+}

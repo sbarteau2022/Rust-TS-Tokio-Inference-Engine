@@ -1,0 +1,712 @@
+{
+  "RT_MLX_PAGED_METAL": "",
+  "RT_MLX_PAGED_VERIFY": "",
+  "label": "BV_short",
+  "runs": [
+    {
+      "drafts_per_step": 4,
+      "id": "P5",
+      "scenario": "accept",
+      "steps": [
+        {
+          "accepted": 4,
+          "drafts": [
+            760,
+            12515,
+            7701,
+            6105
+          ],
+          "logits_file": "P5_d4_accept_step0.logits.f32",
+          "logits_sha256": "20f8fb838d00c55f95aa8dd7e96a646b62123df9f9c163aec09afb2477c04755",
+          "matches_reference": true,
+          "query": 271,
+          "tokens": [
+            760,
+            12515,
+            7701,
+            6105,
+            1521
+          ]
+        },
+        {
+          "accepted": 4,
+          "drafts": [
+            22602,
+            6105,
+            89661,
+            314
+          ],
+          "logits_file": "P5_d4_accept_step1.logits.f32",
+          "logits_sha256": "cc981e1226af9ad6ac3467f3362ff5b5ba20ee9cf6768d9788aca13643544072",
+          "matches_reference": true,
+          "query": 1521,
+          "tokens": [
+            22602,
+            6105,
+            89661,
+            314,
+            37728
+          ]
+        },
+        {
+          "accepted": 4,
+          "drafts": [
+            43000,
+            777,
+            1056,
+            4860
+          ],
+          "logits_file": "P5_d4_accept_step2.logits.f32",
+          "logits_sha256": "4166d0bb04177858900e6949e55e87b6b48287993beb0f7862a9a900e6890178",
+          "matches_reference": true,
+          "query": 37728,
+          "tokens": [
+            43000,
+            777,
+            1056,
+            4860,
+            2438
+          ]
+        },
+        {
+          "accepted": 4,
+          "drafts": [
+            89661,
+            948,
+            781,
+            15803
+          ],
+          "logits_file": "P5_d4_accept_step3.logits.f32",
+          "logits_sha256": "de97e296617aaadb0f0e00fd300fbe364c5a2a30c3991fcf31639cb40b0218aa",
+          "matches_reference": true,
+          "query": 2438,
+          "tokens": [
+            89661,
+            948,
+            781,
+            15803,
+            440
+          ]
+        }
+      ]
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "P5",
+      "scenario": "reject",
+      "steps": [
+        {
+          "accepted": 2,
+          "drafts": [
+            760,
+            12515,
+            0,
+            6105
+          ],
+          "logits_file": "P5_d4_reject_step0.logits.f32",
+          "logits_sha256": "9cc16d266a2cbbcf49498318f80e2c2bfef54cfd059ef5c5f94713aa317eb1d9",
+          "matches_reference": true,
+          "query": 271,
+          "tokens": [
+            760,
+            12515,
+            7701
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            6105,
+            1521,
+            0,
+            6105
+          ],
+          "logits_file": "P5_d4_reject_step1.logits.f32",
+          "logits_sha256": "c6671a5ca74659276106e541c28304eaa2a485debe13adae1a566e4f57c2fbe9",
+          "matches_reference": true,
+          "query": 7701,
+          "tokens": [
+            6105,
+            1521,
+            22602
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            6105,
+            89661,
+            0,
+            37728
+          ],
+          "logits_file": "P5_d4_reject_step2.logits.f32",
+          "logits_sha256": "8b72647c1f8b7a992670886fee57ea894cf7fd5b4ac4be922de3d46cb1163ef1",
+          "matches_reference": true,
+          "query": 22602,
+          "tokens": [
+            6105,
+            89661,
+            314
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            37728,
+            43000,
+            0,
+            1056
+          ],
+          "logits_file": "P5_d4_reject_step3.logits.f32",
+          "logits_sha256": "653150ca4956758a16189fb7709cd1056f0aee7150f57155e1be1e9475b23635",
+          "matches_reference": true,
+          "query": 314,
+          "tokens": [
+            37728,
+            43000,
+            777
+          ]
+        }
+      ]
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "P5",
+      "scenario": "accept",
+      "steps": [
+        {
+          "accepted": 8,
+          "drafts": [
+            760,
+            12515,
+            7701,
+            6105,
+            1521,
+            22602,
+            6105,
+            89661
+          ],
+          "logits_file": "P5_d8_accept_step0.logits.f32",
+          "logits_sha256": "13042ed628ac3db3860e8496b6b7334a2ee7a012179f2ad52af78df4a914be91",
+          "matches_reference": true,
+          "query": 271,
+          "tokens": [
+            760,
+            12515,
+            7701,
+            6105,
+            1521,
+            22602,
+            6105,
+            89661,
+            314
+          ]
+        },
+        {
+          "accepted": 8,
+          "drafts": [
+            37728,
+            43000,
+            777,
+            1056,
+            4860,
+            2438,
+            89661,
+            948
+          ],
+          "logits_file": "P5_d8_accept_step1.logits.f32",
+          "logits_sha256": "cd26f8b985c3e2160813b16589a1ff1894238aa74be452a64b019d9aa9cbc6d2",
+          "matches_reference": true,
+          "query": 314,
+          "tokens": [
+            37728,
+            43000,
+            777,
+            1056,
+            4860,
+            2438,
+            89661,
+            948,
+            781
+          ]
+        },
+        {
+          "accepted": 8,
+          "drafts": [
+            15803,
+            440,
+            3594,
+            33470,
+            11,
+            264,
+            1817,
+            2512
+          ],
+          "logits_file": "P5_d8_accept_step2.logits.f32",
+          "logits_sha256": "204c94f40009527c189b5d822ad1dccfaf725fc87f4928b431e030629d5cc012",
+          "matches_reference": true,
+          "query": 781,
+          "tokens": [
+            15803,
+            440,
+            3594,
+            33470,
+            11,
+            264,
+            1817,
+            2512,
+            12870
+          ]
+        }
+      ]
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "P5",
+      "scenario": "reject",
+      "steps": [
+        {
+          "accepted": 2,
+          "drafts": [
+            760,
+            12515,
+            0,
+            6105,
+            1521,
+            22602,
+            6105,
+            89661
+          ],
+          "logits_file": "P5_d8_reject_step0.logits.f32",
+          "logits_sha256": "9b43a2af5aa590481fe86e9e1fbf93cfb566057cb4b11500dba8a2b04eca2dbf",
+          "matches_reference": true,
+          "query": 271,
+          "tokens": [
+            760,
+            12515,
+            7701
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            6105,
+            1521,
+            0,
+            6105,
+            89661,
+            314,
+            37728,
+            43000
+          ],
+          "logits_file": "P5_d8_reject_step1.logits.f32",
+          "logits_sha256": "72b5574d0232a87bdf4a0d78b69da39a3e5e34515c01fcae2c13d3bb75ac2c11",
+          "matches_reference": true,
+          "query": 7701,
+          "tokens": [
+            6105,
+            1521,
+            22602
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            6105,
+            89661,
+            0,
+            37728,
+            43000,
+            777,
+            1056,
+            4860
+          ],
+          "logits_file": "P5_d8_reject_step2.logits.f32",
+          "logits_sha256": "20191fa7d717b7e27f2969222ab2c1fced2a414a6c23c57f0d4900b85a356b68",
+          "matches_reference": true,
+          "query": 22602,
+          "tokens": [
+            6105,
+            89661,
+            314
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            37728,
+            43000,
+            0,
+            1056,
+            4860,
+            2438,
+            89661,
+            948
+          ],
+          "logits_file": "P5_d8_reject_step3.logits.f32",
+          "logits_sha256": "721f16e5cb5c4d4d0cbc3c79b37d9574c0249cdcf4465b041b3fc9f788431309",
+          "matches_reference": true,
+          "query": 314,
+          "tokens": [
+            37728,
+            43000,
+            777
+          ]
+        }
+      ]
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "P5x20",
+      "scenario": "accept",
+      "steps": [
+        {
+          "accepted": 4,
+          "drafts": [
+            49,
+            575,
+            579,
+            14834
+          ],
+          "logits_file": "P5x20_d4_accept_step0.logits.f32",
+          "logits_sha256": "8fed7d6c76478b645fc88a85cd8f6f1003db3c9d2958c738b75cd73df51b8930",
+          "matches_reference": true,
+          "query": 271,
+          "tokens": [
+            49,
+            575,
+            579,
+            14834,
+            1558
+          ]
+        },
+        {
+          "accepted": 4,
+          "drafts": [
+            6486,
+            1396,
+            869,
+            264
+          ],
+          "logits_file": "P5x20_d4_accept_step1.logits.f32",
+          "logits_sha256": "087c42e87aa1cdff0745fe63bfb61fbaee9585e26aacea4104fe994c032642db",
+          "matches_reference": true,
+          "query": 1558,
+          "tokens": [
+            6486,
+            1396,
+            869,
+            264,
+            3074
+          ]
+        },
+        {
+          "accepted": 4,
+          "drafts": [
+            6171,
+            13,
+            3095,
+            279
+          ],
+          "logits_file": "P5x20_d4_accept_step2.logits.f32",
+          "logits_sha256": "751145ae2fab473ba7311a748901822bddec2a8802994a6f3d065320548daa89",
+          "matches_reference": true,
+          "query": 3074,
+          "tokens": [
+            6171,
+            13,
+            3095,
+            279,
+            6171
+          ]
+        },
+        {
+          "accepted": 4,
+          "drafts": [
+            5601,
+            680,
+            314,
+            6676
+          ],
+          "logits_file": "P5x20_d4_accept_step3.logits.f32",
+          "logits_sha256": "daf0d135101fc036cd65ce66f91a8530187f0a2389dbdc4e0d23f37980672106",
+          "matches_reference": true,
+          "query": 6171,
+          "tokens": [
+            5601,
+            680,
+            314,
+            6676,
+            279
+          ]
+        }
+      ]
+    },
+    {
+      "drafts_per_step": 4,
+      "id": "P5x20",
+      "scenario": "reject",
+      "steps": [
+        {
+          "accepted": 2,
+          "drafts": [
+            49,
+            575,
+            0,
+            14834
+          ],
+          "logits_file": "P5x20_d4_reject_step0.logits.f32",
+          "logits_sha256": "c95ab8054c3cbab7a11852f5c1b77f5cc27d4b2195323a8055f0bf1a2139556c",
+          "matches_reference": true,
+          "query": 271,
+          "tokens": [
+            49,
+            575,
+            579
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            14834,
+            1558,
+            0,
+            1396
+          ],
+          "logits_file": "P5x20_d4_reject_step1.logits.f32",
+          "logits_sha256": "c8b2e9fabe92b3ce27f8028bc26cf6a68ac33a901cf558ba6d02e6135cbf5d03",
+          "matches_reference": true,
+          "query": 579,
+          "tokens": [
+            14834,
+            1558,
+            6486
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            1396,
+            869,
+            0,
+            3074
+          ],
+          "logits_file": "P5x20_d4_reject_step2.logits.f32",
+          "logits_sha256": "e71d259d2859d4fb82fe58779217a4dfae465922eb0da333c8cea2aa1a8f4160",
+          "matches_reference": true,
+          "query": 6486,
+          "tokens": [
+            1396,
+            869,
+            264
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            3074,
+            6171,
+            0,
+            3095
+          ],
+          "logits_file": "P5x20_d4_reject_step3.logits.f32",
+          "logits_sha256": "b388fdee5d977bdebc01f16e39085b8c0a56dc2d659866aef64aa241e18d68ed",
+          "matches_reference": true,
+          "query": 264,
+          "tokens": [
+            3074,
+            6171,
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "P5x20",
+      "scenario": "accept",
+      "steps": [
+        {
+          "accepted": 8,
+          "drafts": [
+            49,
+            575,
+            579,
+            14834,
+            1558,
+            6486,
+            1396,
+            869
+          ],
+          "logits_file": "P5x20_d8_accept_step0.logits.f32",
+          "logits_sha256": "053a20d9b9276a6525fc293718d487ff5d6b37e32e918d5d381346887aef7def",
+          "matches_reference": true,
+          "query": 271,
+          "tokens": [
+            49,
+            575,
+            579,
+            14834,
+            1558,
+            6486,
+            1396,
+            869,
+            264
+          ]
+        },
+        {
+          "accepted": 8,
+          "drafts": [
+            3074,
+            6171,
+            13,
+            3095,
+            279,
+            6171,
+            5601,
+            680
+          ],
+          "logits_file": "P5x20_d8_accept_step1.logits.f32",
+          "logits_sha256": "acde410ffc08825b2c24eda73a07e94f55690d0e3cf2bfa822f008ff3f186936",
+          "matches_reference": true,
+          "query": 264,
+          "tokens": [
+            3074,
+            6171,
+            13,
+            3095,
+            279,
+            6171,
+            5601,
+            680,
+            314
+          ]
+        },
+        {
+          "accepted": 8,
+          "drafts": [
+            6676,
+            279,
+            869,
+            369,
+            11878,
+            11,
+            321,
+            50804
+          ],
+          "logits_file": "P5x20_d8_accept_step2.logits.f32",
+          "logits_sha256": "00c3aea183be65b9fc869ff95baf5d30619fe26b2db92f4020a89f52e5969156",
+          "matches_reference": true,
+          "query": 314,
+          "tokens": [
+            6676,
+            279,
+            869,
+            369,
+            11878,
+            11,
+            321,
+            50804,
+            14908
+          ]
+        }
+      ]
+    },
+    {
+      "drafts_per_step": 8,
+      "id": "P5x20",
+      "scenario": "reject",
+      "steps": [
+        {
+          "accepted": 2,
+          "drafts": [
+            49,
+            575,
+            0,
+            14834,
+            1558,
+            6486,
+            1396,
+            869
+          ],
+          "logits_file": "P5x20_d8_reject_step0.logits.f32",
+          "logits_sha256": "0feed2c2bbc6e3c8094825e263e003c6952d4e49443b00c431de1702ea6db593",
+          "matches_reference": true,
+          "query": 271,
+          "tokens": [
+            49,
+            575,
+            579
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            14834,
+            1558,
+            0,
+            1396,
+            869,
+            264,
+            3074,
+            6171
+          ],
+          "logits_file": "P5x20_d8_reject_step1.logits.f32",
+          "logits_sha256": "63d741cfb4f282fe7baf43a8e3f7c483fd7bd0fc0933d33e7a87ad0e3542d451",
+          "matches_reference": true,
+          "query": 579,
+          "tokens": [
+            14834,
+            1558,
+            6486
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            1396,
+            869,
+            0,
+            3074,
+            6171,
+            13,
+            3095,
+            279
+          ],
+          "logits_file": "P5x20_d8_reject_step2.logits.f32",
+          "logits_sha256": "72ad29e2d4ba34f5273b0def16e54d814270ef93c841860e564a2ab89e329509",
+          "matches_reference": true,
+          "query": 6486,
+          "tokens": [
+            1396,
+            869,
+            264
+          ]
+        },
+        {
+          "accepted": 2,
+          "drafts": [
+            3074,
+            6171,
+            0,
+            3095,
+            279,
+            6171,
+            5601,
+            680
+          ],
+          "logits_file": "P5x20_d8_reject_step3.logits.f32",
+          "logits_sha256": "b50cce0278bf52f3f707afba3b321908a5d433a51bce14a62fa63a1d349be2b5",
+          "matches_reference": true,
+          "query": 264,
+          "tokens": [
+            3074,
+            6171,
+            13
+          ]
+        }
+      ]
+    }
+  ],
+  "set": "short"
+}
