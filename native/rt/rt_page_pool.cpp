@@ -401,4 +401,13 @@ void PagePool::debug_set_host_generation(uint32_t slot, uint32_t generation) {
 }
 #endif
 
+#ifdef RT_HAVE_MLX_EXECUTOR
+void* PagePool::host_row(uint32_t index) {
+    if (index >= slots_.size()) fail(RT_INVALID_ARGUMENT, "PagePool::host_row: page index out of range");
+    if (page_floats_ == 0) fail(RT_INVALID_ARGUMENT, "PagePool::host_row: zero-sized pages");
+    if (use_bf16_) return device_pool_.data<uint16_t>() + uint64_t(index) * page_floats_;
+    return device_pool_.data<float>() + uint64_t(index) * page_floats_;
+}
+#endif
+
 }  // namespace rt

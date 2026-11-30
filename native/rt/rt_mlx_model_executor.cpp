@@ -14,6 +14,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dispatch/dispatch.h>
+#include <type_traits>
 #include <unordered_set>
 #include <time.h>
 #include <memory>
@@ -43,6 +45,112 @@ static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs) {
         for (const auto& in : a.inputs()) stack.push_back(in);
     }
     return n;
+}
+
+// C1 host writeback helpers. Sources are evaluated arrays in unified memory (any strides); destinations are the
+// persistent pool rows owned by PagePool / SnapshotStore. bf16 -> bf16 is a bit copy, bf16 -> f32 an exact widening.
+inline float rt_bf16_to_f32(uint16_t b) {
+    const uint32_t u = uint32_t(b) << 16;
+    float f;
+    std::memcpy(&f, &u, sizeof f);
+    return f;
+}
+
+template <class T>
+inline T rt_cvt_bf16(uint16_t b) {
+    if constexpr (std::is_same_v<T, uint16_t>) return b;
+    else return rt_bf16_to_f32(b);
+}
+
+// dst[(i * Hkv + h) * D + d] = src[0][h][t0 + i][d] for i in [0, count); src is [1, Hkv, L, D] with any strides.
+template <class T>
+void rt_scatter_kv_rows(const mx::array& src, uint32_t Hkv, uint32_t D, uint32_t t0, uint32_t count, T* dst) {
+    const uint16_t* base = src.data<uint16_t>();
+    const auto& st = src.strides();
+    const int64_t sh = st[1], sl = st[2], sd = st[3];
+    for (uint32_t i = 0; i < count; ++i) {
+        for (uint32_t h = 0; h < Hkv; ++h) {
+            const uint16_t* p = base + int64_t(h) * sh + int64_t(t0 + i) * sl;
+            T* q = dst + (uint64_t(i) * Hkv + h) * D;
+            if constexpr (std::is_same_v<T, uint16_t>) {
+                if (sd == 1) {
+                    std::memcpy(q, p, size_t(D) * sizeof(uint16_t));
+                    continue;
+                }
+            }
+            for (uint32_t d = 0; d < D; ++d) q[d] = rt_cvt_bf16<T>(p[int64_t(d) * sd]);
+        }
+    }
+}
+
+// Fork-join over [0, n) on GCD's global queue. Bodies must not throw (callers validate first).
+template <class F>
+void rt_parallel_for(size_t n, F&& f) {
+    if (n <= 1) {
+        for (size_t i = 0; i < n; ++i) f(i);
+        return;
+    }
+    struct Ctx {
+        F* f;
+    } ctx{&f};
+    dispatch_apply_f(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ctx,
+                     [](void* c, size_t i) { (*static_cast<Ctx*>(c)->f)(i); });
+}
+
+// f32 -> bf16, round to nearest even (the same rule mx::astype / slice_update apply when casting into a bf16 pool).
+inline uint16_t rt_f32_to_bf16_rne(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof u);
+    if (f != f) return uint16_t(0x7FC0);
+    u += 0x7FFFu + ((u >> 16) & 1u);
+    return uint16_t(u >> 16);
+}
+
+template <class S, class T>
+inline T rt_cvt_el(S v) {
+    if constexpr (std::is_same_v<S, uint16_t>) return rt_cvt_bf16<T>(v);
+    else if constexpr (std::is_same_v<T, float>) return v;
+    else return rt_f32_to_bf16_rne(v);
+}
+
+// Row-major copy of an evaluated array (any shape/strides) into a contiguous destination, converting element-wise.
+template <class S, class T>
+void rt_copy_flat_as(const mx::array& a, T* dst) {
+    const S* p = a.data<S>();
+    const int nd = int(a.ndim());
+    if (a.flags().row_contiguous) {
+        const size_t n = a.size();
+        if constexpr (std::is_same_v<S, T>) std::memcpy(dst, p, n * sizeof(T));
+        else for (size_t i = 0; i < n; ++i) dst[i] = rt_cvt_el<S, T>(p[i]);
+        return;
+    }
+    if (nd == 0) {
+        dst[0] = rt_cvt_el<S, T>(p[0]);
+        return;
+    }
+    const auto& sh = a.shape();
+    const auto& st = a.strides();
+    const int64_t inner = sh[size_t(nd - 1)], sti = st[size_t(nd - 1)];
+    const int64_t total = int64_t(a.size());
+    if (total == 0) return;
+    std::vector<int64_t> idx(size_t(nd), 0);
+    for (int64_t out = 0; out < total; out += inner) {
+        int64_t off = 0;
+        for (int k = 0; k < nd - 1; ++k) off += idx[size_t(k)] * st[size_t(k)];
+        for (int64_t j = 0; j < inner; ++j) dst[out + j] = rt_cvt_el<S, T>(p[off + j * sti]);
+        for (int k = nd - 2; k >= 0; --k) {
+            if (++idx[size_t(k)] < sh[size_t(k)]) break;
+            idx[size_t(k)] = 0;
+        }
+    }
+}
+
+inline bool rt_host_copyable(const mx::array& a) { return a.dtype() == mx::bfloat16 || a.dtype() == mx::float32; }
+
+template <class T>
+void rt_copy_flat(const mx::array& a, T* dst) {
+    if (a.dtype() == mx::bfloat16) rt_copy_flat_as<uint16_t, T>(a, dst);
+    else rt_copy_flat_as<float, T>(a, dst);
 }
 
 bool ends_with(const std::string& s, const std::string& suffix) {
@@ -755,7 +863,10 @@ private:
 
         std::vector<mx::array> outs{head_out};
         for (auto& o : kv_out) { outs.push_back(o.k); outs.push_back(o.v); }
-        for (auto& o : st_out) { outs.push_back(o.conv); outs.push_back(o.state); }
+        for (auto& o : st_out) {
+            outs.push_back(o.conv);
+            outs.push_back(o.state);
+        }
         const auto t_built = clk::now();
         timespec cnt0{}, cnt1{};
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt0);
@@ -815,7 +926,46 @@ private:
         const uint32_t commit_len = Q_len + accepted;
 
         // Write accepted K/V and recurrent state in-place (refcount == 1 after forward eval).
-        if (!kv_out.empty()) {
+        // C1: write committed K/V rows straight into the persistent PagePool rows on the host (the pool array is never
+        // taken, re-formed or re-evaluated). Addressing is per base page P0: one block-table entry, slot = t % P; no
+        // contiguity between entries is assumed. Falls back to the graph writeback when a source needs rounding or in
+        // FOSCAR int4 mode.
+        unsigned host_wb_flags = 0;
+        bool host_wb_kv = !kv_out.empty() && !kv_mode_foscar_qdot_ && std::getenv("RT_HOST_WRITEBACK_OFF") == nullptr;
+        for (const KvOut& o : kv_out) host_wb_kv = host_wb_kv && o.k.dtype() == mx::bfloat16 && o.v.dtype() == mx::bfloat16;
+        if (host_wb_kv) {
+            host_wb_flags |= 1u;
+            const bool bf16 = pages.is_bf16();
+            const uint32_t first_b = ctx / P, last_b = (ctx + commit_len - 1) / P;
+            if (last_b >= s.block_count)
+                fail(RT_INVALID_ARGUMENT, "execute: committed K/V would exceed the sequence's pages");
+            for (uint32_t b = first_b; b <= last_b; ++b) (void)pages.host_row(blocks[b].index);  // validate (workers must not throw)
+            rt_parallel_for(kv_out.size(), [&](size_t oi) {
+                const KvOut& o = kv_out[oi];
+                const rt_layer_desc& Ld = layers_[o.layer];
+                const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[o.layer])];
+                const uint32_t Hkv = Ld.kv_heads, D = Ld.head_dim;
+                for (uint32_t b = first_b; b <= last_b; ++b) {
+                    const uint32_t t0 = std::max(ctx, b * P);
+                    const uint32_t t1 = std::min(ctx + commit_len, (b + 1) * P);
+                    const uint32_t count = t1 - t0;
+                    const uint32_t local_start = t0 - ctx;
+                    const uint32_t slot_start = t0 % P;
+                    void* row = pages.host_row(blocks[b].index);
+                    const uint64_t k_off = kv_s.base + uint64_t(slot_start) * Hkv * D;
+                    const uint64_t v_off = kv_s.base + uint64_t(P + slot_start) * Hkv * D;
+                    if (bf16) {
+                        uint16_t* r = static_cast<uint16_t*>(row);
+                        rt_scatter_kv_rows(o.k, Hkv, D, local_start, count, r + k_off);
+                        rt_scatter_kv_rows(o.v, Hkv, D, local_start, count, r + v_off);
+                    } else {
+                        float* r = static_cast<float*>(row);
+                        rt_scatter_kv_rows(o.k, Hkv, D, local_start, count, r + k_off);
+                        rt_scatter_kv_rows(o.v, Hkv, D, local_start, count, r + v_off);
+                    }
+                }
+            });
+        } else if (!kv_out.empty()) {
             mx::array pool = pages.take_device_array();
             const bool bf16 = pages.is_bf16();
             for (const KvOut& o : kv_out) {
@@ -896,12 +1046,12 @@ private:
             pages.set_device_array(std::move(pool));
         }
         if (!st_out.empty()) {
-            mx::array snap_pool = snapshots.take_device_array();
-            const bool bf16 = snapshots.is_bf16();
-            const int s_idx = int(s.snapshot_out.index);
             const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
                       Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
             const int cd = 2 * Hk * Dk + Hv * Dv;
+            // Committed state per layer (a draft-reject replay recomputes it through the graph).
+            std::vector<std::pair<mx::array, mx::array>> commits;  // {state, conv}
+            commits.reserve(st_out.size());
             for (const StOut& o : st_out) {
                 mx::array st_commit = o.state;
                 mx::array cv_commit = o.conv;
@@ -916,21 +1066,61 @@ private:
                     auto res = mx::fast::gated_delta_update(q_c, k_c, v_c, g_c, b_c, rp.state_in, std::nullopt, *s_);
                     st_commit = res[1];
                 }
-                const uint64_t st_n = st_commit.size(), cv_n = cv_commit.size();
-                mx::array combined = mx::concatenate(
-                    {mx::reshape(st_commit, {1, int(st_n)}, *s_), mx::reshape(cv_commit, {1, int(cv_n)}, *s_)}, 1, *s_);
-                if (!bf16) combined = mx::astype(combined, mx::float32, *s_);
-                const int off = int(state_off_[o.layer]);
-                snap_pool = mx::slice_update(snap_pool, combined, {s_idx, off}, {s_idx + 1, off + int(st_n + cv_n)}, *s_);
+                commits.emplace_back(std::move(st_commit), std::move(cv_commit));
             }
-            try {
-                mx::eval(snap_pool);
-                mx::synchronize(*s_);
-            } catch (...) {
+            const bool bf16 = snapshots.is_bf16();
+            const int s_idx = int(s.snapshot_out.index);
+            // C1: host writeback into the persistent snapshot row (no take/concatenate/slice_update/re-eval).
+            bool host_wb_st = std::getenv("RT_HOST_WRITEBACK_OFF") == nullptr;
+            for (const auto& c : commits)
+                host_wb_st = host_wb_st && rt_host_copyable(c.first) && rt_host_copyable(c.second);
+            if (host_wb_st) {
+                host_wb_flags |= 2u;
+                std::vector<mx::array> pend;
+                for (const auto& c : commits) {
+                    if (!c.first.is_available()) pend.push_back(c.first);
+                    if (!c.second.is_available()) pend.push_back(c.second);
+                }
+                if (!pend.empty()) {
+                    mx::eval(pend);
+                    mx::synchronize(*s_);
+                }
+                void* row = snapshots.host_row(uint32_t(s_idx));
+                rt_parallel_for(st_out.size(), [&](size_t i) {
+                    const uint64_t off = state_off_[st_out[i].layer];
+                    const uint64_t st_n = commits[i].first.size();
+                    if (bf16) {
+                        uint16_t* r = static_cast<uint16_t*>(row);
+                        rt_copy_flat(commits[i].first, r + off);
+                        rt_copy_flat(commits[i].second, r + off + st_n);
+                    } else {
+                        float* r = static_cast<float*>(row);
+                        rt_copy_flat(commits[i].first, r + off);
+                        rt_copy_flat(commits[i].second, r + off + st_n);
+                    }
+                });
+            } else {
+                mx::array snap_pool = snapshots.take_device_array();
+                for (size_t i = 0; i < st_out.size(); ++i) {
+                    const StOut& o = st_out[i];
+                    mx::array& st_commit = commits[i].first;
+                    mx::array& cv_commit = commits[i].second;
+                    const uint64_t st_n = st_commit.size(), cv_n = cv_commit.size();
+                    mx::array combined = mx::concatenate(
+                        {mx::reshape(st_commit, {1, int(st_n)}, *s_), mx::reshape(cv_commit, {1, int(cv_n)}, *s_)}, 1, *s_);
+                    if (!bf16) combined = mx::astype(combined, mx::float32, *s_);
+                    const int off = int(state_off_[o.layer]);
+                    snap_pool = mx::slice_update(snap_pool, combined, {s_idx, off}, {s_idx + 1, off + int(st_n + cv_n)}, *s_);
+                }
+                try {
+                    mx::eval(snap_pool);
+                    mx::synchronize(*s_);
+                } catch (...) {
+                    snapshots.set_device_array(std::move(snap_pool));
+                    throw;
+                }
                 snapshots.set_device_array(std::move(snap_pool));
-                throw;
             }
-            snapshots.set_device_array(std::move(snap_pool));
         }
         const auto t_written = clk::now();
         so.status = RT_OK;
@@ -939,11 +1129,11 @@ private:
             std::fprintf(stderr,
                          "RT_PROFILE seq=%llu ctx=%u L=%u gather_kv_ms=%.3f read_state_ms=%.3f build_ms=%.3f "
                          "eval_ms=%.3f writeback_ms=%.3f sample_ms=%.3f host_bytes_in=%llu host_bytes_out=%llu "
-                         "attn_paged=%u attn_gather=%u attn_foscar=%u attn_paged_verify=%u host_cpu_ms=%.3f graph_nodes=%zu\n",
+                         "attn_paged=%u attn_gather=%u attn_foscar=%u attn_paged_verify=%u host_cpu_ms=%.3f graph_nodes=%zu host_wb=%u\n",
                          (unsigned long long)s.seq_id, ctx, L, gather_ms, state_ms,
                          ms(t_start, t_built) - gather_ms - state_ms, ms(t_built, t_evaled), ms(t_evaled, t_written),
                          ms(t_written, t_end), (unsigned long long)bytes_in, (unsigned long long)bytes_out, attn_paged,
-                         attn_gather, attn_foscar, attn_paged_verify, host_cpu_ms, graph_nodes);
+                         attn_gather, attn_foscar, attn_paged_verify, host_cpu_ms, graph_nodes, host_wb_flags);
         }
     }
 

@@ -273,4 +273,13 @@ void SnapshotStore::debug_set_generation(uint32_t index, uint32_t generation) {
 }
 #endif
 
+#ifdef RT_HAVE_MLX_EXECUTOR
+void* SnapshotStore::host_row(uint32_t index) {
+    if (index >= slots_.size()) fail(RT_INVALID_ARGUMENT, "SnapshotStore::host_row: snapshot index out of range");
+    if (floats_ == 0) fail(RT_INVALID_ARGUMENT, "SnapshotStore::host_row: zero-sized snapshots");
+    if (use_bf16_) return device_pool_.data<uint16_t>() + uint64_t(index) * floats_;
+    return device_pool_.data<float>() + uint64_t(index) * floats_;
+}
+#endif
+
 }  // namespace rt

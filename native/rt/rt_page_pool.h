@@ -64,6 +64,10 @@ public:
     uint32_t host_free_count() const;
 
 #ifdef RT_HAVE_MLX_EXECUTOR
+    // Mutable host pointer to the start of row `index` of the persistent device array (unified memory), for the
+    // executor's in-place writeback. Elements are uint16_t (bf16) or float per is_bf16(). Bounds-checked only: like
+    // the graph writeback it replaces, it does not touch generations or pins (callers hold the plan's pins).
+    void* host_row(uint32_t index);
     const mlx::core::array& device_array() const { return device_pool_; }
     mlx::core::array take_device_array() {
         mlx::core::array out = std::move(device_pool_);
