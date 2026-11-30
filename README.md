@@ -108,3 +108,11 @@ cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 * [RT_S1_PAGED_DECODE_DESIGN.md](docs/RT_S1_PAGED_DECODE_DESIGN.md) & [RT_S1_PAGED_DECODE_PREREGISTRATION.md](docs/RT_S1_PAGED_DECODE_PREREGISTRATION.md) — S1 paged decode attention
 * [RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md](docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md) — Metal 4.1 Split-KV throughput (H1 falsified, run 20261129T212719Z)
 * [NEXT_STEPS.md](docs/NEXT_STEPS.md) — Current v2/v3 milestone log
+
+
+## B4 scheduler policy (COMPONENT-TESTED)
+
+- `src/rt/b4_policy.rs`: VelServe-style calibration as pure functions (Eq. 1 fit, eta, f_min, rank statistic Q, N*, `calibrate`). Not clock-driven; decisions use integer microseconds and ppm.
+- `SchedulerCore::set_budget_override`: optional calibrated per-step token budget (default off).
+- `SchedulerCore::set_recurrent_budget_chunks`: budget-sized, page-aligned recurrent prefill chunks (default off).
+- `b4_candidate` in the scheduler tests enables both; the replay gate measures it against the baseline (simulated, integer cost model calibrated to measured engine numbers; no GPU).

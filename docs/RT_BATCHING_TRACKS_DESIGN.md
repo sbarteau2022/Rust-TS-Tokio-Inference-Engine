@@ -31,3 +31,9 @@ B5 Engineered prefill/decode overlap
 - B4 is CPU-only Rust with deterministic tests and runs concurrently with GPU-light build work, never during a timing gate.
 - Cloud-side helpers cannot reach the repo (cloud shell network is off), so concurrency is on the Mac only.
 - Each track runs as its own frontier-loop campaign with owner-set gates; dated amendments only.
+
+## Amendment 2026-11-29 (owner): B4 page contract and replay scoring (frozen)
+- Base page P0 fixed; block hashes, recurrent snapshots and SSD-tier keys live at P0 and are never invalidated by a superpage change.
+- Superpage S = 2^k·P0 under a hard cap S_max is an allocator property only; block table and kernels always address at P0 (kernel PT = P0); mixed tables (superpage runs, fallback base pages, partial tail) are valid; no code may assume full, aligned or contiguous superpages.
+- Hysteresis governor in Rust on step receipts: band ±1 k around best observed, resize only after M consecutive out-of-band windows, one step, cool-down; fixed pool page count; base-page fallback on fragmentation; existing sequences keep their layout.
+- B4 replay gate: primary score candidate P99 TBT at 80% load (minimize); hard guard candidate P99 TTFT <= baseline × 1.02 at 50% and 80% load. Strikes reset at this change; cycles 3-4 re-run.

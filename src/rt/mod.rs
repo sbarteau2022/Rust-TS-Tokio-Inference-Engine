@@ -105,6 +105,8 @@
 
 pub mod abi;
 pub mod active_inference;
+pub mod b4_policy;
+pub mod b4_superpage;
 pub mod ctx_trie;
 pub mod determinism;
 pub mod discover;

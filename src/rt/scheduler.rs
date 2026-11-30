@@ -288,8 +288,58 @@ pub struct SchedulerCore {
     leaf_first: bool,
     /// Weighted, context-aware step budget (VelServe).
     step_budget: StepBudget,
+    /// B4 item (a): optional calibrated token budget (None = cfg.token_budget).
+    budget_override: Option<u32>,
+    /// B4 item (b), default off: budget-sized, page-aligned recurrent prefill chunks.
+    recurrent_budget_chunks: bool,
+    /// B4 item (c), default off: superpage handout (contiguous runs of 2^k base pages).
+    superpage_alloc: bool,
+    /// B4 item (c): band governor choosing k (used only when superpage_alloc is on).
+    sp_gov: super::b4_superpage::SuperpageGovernor,
+    /// B4 c-fix: id of the last completed step; measured receipts are accepted only for it.
+    last_plan_id: Option<u64>,
+    /// B4 item (d), default off: shortest-remaining-first prefill order.
+    srpt_prefill: bool,
+    /// B4 item (e), default off: prefix-hit-aware waiting order.
+    prefix_hit_order: bool,
+    /// Requests re-queued by preemption at the front of `waiting`.
+    requeued: BTreeSet<u64>,
+    /// Waiting requests that are not re-queued: block-chain hashes and the current
+    /// exact-prefix hit key (the order key used by the hit-order reorder).
+    wait_hits: BTreeMap<u64, WaitHit>,
+    /// Waiting request ids indexed by each block-chain hash of their prompt.
+    chain_index: BTreeMap<BlockHash, BTreeSet<u64>>,
+    /// Lookups issued by the hit-order reorder (test observability).
+    hit_recomputes: u64,
     /// Audit only: every evicted block, when enabled.
     eviction_log: Option<Vec<EvictedBlock>>,
+}
+
+/// Waiting request state for the hit-order reorder (B4 item e).
+struct WaitHit {
+    chain: Vec<BlockHash>,
+    key: usize,
+}
+
+/// Exact-prefix hit key for a block chain, computed exactly as `lookup` does:
+/// leading blocks that are cached, then (recurrent) truncated to the last block
+/// that has a snapshot.
+fn hit_key(
+    hash_page: &BTreeMap<BlockHash, rt_page_ref>,
+    snap_cache: &BTreeMap<BlockHash, CachedSnap>,
+    recurrent: bool,
+    chain: &[BlockHash],
+) -> usize {
+    let mut k = 0;
+    while k < chain.len() && hash_page.contains_key(&chain[k]) {
+        k += 1;
+    }
+    if recurrent {
+        while k > 0 && !snap_cache.contains_key(&chain[k - 1]) {
+            k -= 1;
+        }
+    }
+    k
 }
 
 /// Audit record of one evicted block.
@@ -361,6 +411,17 @@ impl SchedulerCore {
             blocks_info: BTreeMap::new(),
             leaf_first: true,
             step_budget: StepBudget::FLAT,
+            budget_override: None,
+            recurrent_budget_chunks: false,
+            superpage_alloc: false,
+            sp_gov: super::b4_superpage::SuperpageGovernor::new(0, 4, 2, 8, 2, 1),
+            last_plan_id: None,
+            srpt_prefill: false,
+            prefix_hit_order: false,
+            requeued: BTreeSet::new(),
+            wait_hits: BTreeMap::new(),
+            chain_index: BTreeMap::new(),
+            hit_recomputes: 0,
             eviction_log: None,
         })
     }
@@ -370,6 +431,45 @@ impl SchedulerCore {
     }
 
     /// Configure VelServe-style weighted, context-aware step budgeting.
+    /// B4 item (a): cap the per-step token budget with a calibrated value (None: off).
+    pub fn set_budget_override(&mut self, n: Option<u32>) {
+        self.budget_override = n;
+    }
+
+    /// B4 item (b): true = recurrent chunks take the largest page multiple within the
+    /// budget and start on a page boundary; false (default) = page-sized chunks.
+    pub fn set_recurrent_budget_chunks(&mut self, on: bool) {
+        self.recurrent_budget_chunks = on;
+    }
+
+    /// B4 item (c): superpage handout behind the band governor (default off).
+    pub fn set_superpage_alloc(&mut self, on: bool) {
+        self.superpage_alloc = on;
+    }
+
+    /// B4 item (d): shortest-remaining-first ordering of the prefill phase (default off).
+    pub fn set_srpt_prefill(&mut self, on: bool) {
+        self.srpt_prefill = on;
+    }
+
+    /// B4 item (e): prefix-hit-aware waiting order (default off).
+    pub fn set_prefix_hit_order(&mut self, on: bool) {
+        self.prefix_hit_order = on;
+    }
+
+    /// B4 c-fix: feed the superpage governor one measured step receipt (microseconds)
+    /// for the last completed step. The core reads no clock; the caller measures.
+    /// Each receipt counts once; a receipt for any other plan is rejected.
+    pub fn observe_step_receipt(&mut self, plan_id: u64, measured_us: u64) -> Result<(), SchedError> {
+        match self.last_plan_id {
+            Some(p) if p == plan_id => {}
+            other => return serr(format!("receipt for plan {plan_id}, last completed is {other:?}")),
+        }
+        self.last_plan_id = None;
+        self.sp_gov.observe(measured_us);
+        Ok(())
+    }
+
     pub fn set_step_budget(&mut self, budget: StepBudget) {
         self.step_budget = budget;
     }
@@ -456,7 +556,7 @@ impl SchedulerCore {
         let k = pkey(page);
         self.blocks.register_full_block(hash, page);
         self.cached_pages.insert(k, hash);
-        self.hash_page.insert(hash, page);
+        self.hash_page.insert(hash, page); self.note_cache_change(hash);
         self.tick += 1;
         let kind = node.and_then(|n| self.trie.get(&n)).map(|n| n.kind);
         self.meta.insert(k, PageMeta { page, hash: Some(hash), last_access: self.tick, hits: 0, prefix_depth: depth, node, kind });
@@ -464,7 +564,7 @@ impl SchedulerCore {
         self.note_cached(hash, parent, tokens.to_vec(), salt.to_vec(), node);
         let snap = if want_snap {
             let s = self.pop_snap();
-            self.snap_cache.insert(hash, CachedSnap { snap: s, users: 0, last_access: self.tick });
+            self.snap_cache.insert(hash, CachedSnap { snap: s, users: 0, last_access: self.tick }); self.note_cache_change(hash);
             Some(s)
         } else {
             None
@@ -558,6 +658,7 @@ impl SchedulerCore {
         self.paths.insert(req.id, hashes.into_iter().zip(ranges).collect());
         self.orig_prompt_len.insert(req.id, req.prompt.len());
         self.generated_offset.insert(req.id, 0);
+        self.index_wait(req.id, &req.prompt, &req.cache_salt);
         self.waiting.push_back(req);
         Ok(())
     }
@@ -640,7 +741,7 @@ impl SchedulerCore {
                     self.cached_pages.insert(k, hash); // policy picked a non-leaf; refuse it
                     continue;
                 }
-                self.hash_page.remove(&hash);
+                self.hash_page.remove(&hash); self.note_cache_change(hash);
                 let meta = self.meta.remove(&k);
                 self.blocks.forget(page);
                 if let Some(log) = self.eviction_log.as_mut() {
@@ -657,7 +758,7 @@ impl SchedulerCore {
                         pi.children = pi.children.saturating_sub(1);
                     }
                 }
-                if let Some(c) = self.snap_cache.remove(&hash) {
+                if let Some(c) = { let r = self.snap_cache.remove(&hash); self.note_cache_change(hash); r } {
                     debug_assert_eq!(c.users, 0, "a cached snapshot in use implies its pages are referenced");
                     self.free_snaps.insert(skey(c.snap));
                     self.stats.evicted_snapshots += 1;
@@ -740,10 +841,132 @@ impl SchedulerCore {
             .collect();
         idle.sort();
         for (_, h) in idle.into_iter().take(need) {
-            let c = self.snap_cache.remove(&h).expect("listed above");
+            let c = { let r = self.snap_cache.remove(&h); self.note_cache_change(h); r }.expect("listed above");
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
         }
+    }
+
+    /// Block-chain hashes of a prompt, as `lookup` computes them (full blocks only, and
+    /// never the block holding the last prompt token).
+    fn prompt_chain(&self, prompt: &[u32], salt: &[u8]) -> Vec<BlockHash> {
+        if !self.cfg.prefix_cache || prompt.is_empty() {
+            return Vec::new();
+        }
+        let pt = self.cfg.page_tokens as usize;
+        let max_blocks = (prompt.len() - 1) / pt;
+        let mut out = Vec::with_capacity(max_blocks);
+        let mut parent: Option<BlockHash> = None;
+        for block in prompt[..max_blocks * pt].chunks_exact(pt) {
+            let h = BlockManager::chain_hash(parent.as_ref(), block, salt);
+            out.push(h);
+            parent = Some(h);
+        }
+        out
+    }
+
+    /// Index a request that joins the waiting queue (not re-queued).
+    fn index_wait(&mut self, id: u64, prompt: &[u32], salt: &[u8]) {
+        let chain = self.prompt_chain(prompt, salt);
+        for h in &chain {
+            self.chain_index.entry(*h).or_default().insert(id);
+        }
+        let key = hit_key(&self.hash_page, &self.snap_cache, self.cfg.has_recurrent, &chain);
+        self.hit_recomputes += 1;
+        self.wait_hits.insert(id, WaitHit { chain, key });
+    }
+
+    /// Drop a request from the hit index (admitted, cancelled). No-op if not indexed.
+    fn unindex_wait(&mut self, id: u64) {
+        let Some(w) = self.wait_hits.remove(&id) else { return };
+        for h in &w.chain {
+            if let Some(ids) = self.chain_index.get_mut(h) {
+                ids.remove(&id);
+                if ids.is_empty() {
+                    self.chain_index.remove(h);
+                }
+            }
+        }
+    }
+
+    /// A block or snapshot was cached or dropped under `hash`. Only waiting requests whose
+    /// prompt chain contains `hash` can see a different hit key, so only those are looked up.
+    fn note_cache_change(&mut self, hash: BlockHash) {
+        let Some(ids) = self.chain_index.get(&hash) else { return };
+        let ids: Vec<u64> = ids.iter().copied().collect();
+        for id in ids {
+            let w = self.wait_hits.get_mut(&id).expect("indexed ids are waiting");
+            w.key = hit_key(&self.hash_page, &self.snap_cache, self.cfg.has_recurrent, &w.chain);
+            self.hit_recomputes += 1;
+        }
+    }
+
+    /// Remove a waiting request (new or re-queued by preemption) before admission.
+    /// Returns false when no waiting request has this id.
+    pub fn cancel_waiting(&mut self, id: u64) -> bool {
+        let Some(pos) = self.waiting.iter().position(|r| r.id == id) else {
+            return false;
+        };
+        self.waiting.remove(pos);
+        self.requeued.remove(&id);
+        self.unindex_wait(id);
+        self.paths.remove(&id);
+        self.orig_prompt_len.remove(&id);
+        self.generated_offset.remove(&id);
+        true
+    }
+
+    /// B4 item (e): stable-sort the non-requeued waiting requests by exact-prefix hit
+    /// pages, descending (FCFS on ties). Preempted (requeued) requests stay in front.
+    fn reorder_waiting_by_hits(&mut self) {
+        let n = self.waiting.len();
+        let skip = self.waiting.iter().take_while(|r| self.requeued.contains(&r.id)).count();
+        let mut keyed: Vec<(usize, usize)> = (skip..n)
+            .map(|i| (self.wait_hits.get(&self.waiting[i].id).expect("indexed on submit").key, i))
+            .collect();
+        keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut slots: Vec<Option<Request>> = self.waiting.drain(..).map(Some).collect();
+        let mut out: VecDeque<Request> = VecDeque::with_capacity(n);
+        for slot in slots.iter_mut().take(skip) {
+            out.push_back(slot.take().expect("front slot"));
+        }
+        for &(_, i) in &keyed {
+            out.push_back(slots[i].take().expect("each index once"));
+        }
+        self.waiting = out;
+    }
+
+    /// B4 item (c): hand out `n` base pages as contiguous runs of the governor's
+    /// superpage length when a run exists; otherwise the lowest free page, and the
+    /// governor is told about the fallback. Block-table entries stay one per base page.
+    fn take_superpage_pages(&mut self, n: usize) -> Vec<rt_page_ref> {
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            let want = (1usize << self.sp_gov.k()).min(n - out.len()) as u32;
+            match super::b4_superpage::lowest_run(self.free_pages.iter().map(|&(i, _)| i), want) {
+                Some(indices) => {
+                    for i in indices {
+                        out.push(self.take_free_page(i));
+                    }
+                }
+                None => {
+                    self.sp_gov.fragmented();
+                    out.push(self.pop_page());
+                }
+            }
+        }
+        out
+    }
+
+    /// Remove the free page with base index `index` (any generation) from the free set.
+    fn take_free_page(&mut self, index: u32) -> rt_page_ref {
+        let key = *self
+            .free_pages
+            .range((index, 0)..=(index, u32::MAX))
+            .next()
+            .expect("run indices are free");
+        self.free_pages.remove(&key);
+        rt_page_ref { index: key.0, generation: key.1 }
     }
 
     fn pop_page(&mut self) -> rt_page_ref {
@@ -758,6 +981,9 @@ impl SchedulerCore {
 
     /// FCFS admission with lazy per-block assignment (no `max_new_tokens` reservation).
     fn admit(&mut self) {
+        if self.prefix_hit_order {
+            self.reorder_waiting_by_hits();
+        }
         let mut committed_pages = 0usize;
         while self.running.len() < self.cfg.max_running {
             let Some(req) = self.waiting.front() else { break };
@@ -787,6 +1013,8 @@ impl SchedulerCore {
             }
             committed_pages += need_pages;
             let req = self.waiting.pop_front().expect("peeked");
+            self.requeued.remove(&req.id);
+            self.unindex_wait(req.id);
             let own_snaps: Vec<rt_snapshot_ref> = (0..need_snaps).map(|_| self.pop_snap()).collect();
             self.tick += 1;
             for &p in &hit_pages {
@@ -844,6 +1072,7 @@ impl SchedulerCore {
         let off = self.generated_offset.entry(seq.req.id).or_insert(0);
         *off += seq.generated;
         let remaining = seq.req.max_new_tokens.saturating_sub(seq.generated).max(1);
+        self.requeued.insert(seq.req.id);
         self.waiting.push_front(Request {
             id: seq.req.id,
             prompt: seq.tokens,
@@ -877,13 +1106,19 @@ impl SchedulerCore {
         self.admit();
         let pt = self.cfg.page_tokens;
         let align = self.cfg.has_recurrent && self.cfg.prefix_cache;
-        let mut budget = u64::from(self.cfg.token_budget);
+        let cap = self.budget_override.map_or(self.cfg.token_budget, |n| n.min(self.cfg.token_budget));
+        let mut budget = u64::from(cap);
         let decode_w = u64::from(self.step_budget.decode_weight.max(1));
         let prefill_w = u64::from(self.step_budget.prefill_weight.max(1));
         let ctx_w = u64::from(self.step_budget.context_block_weight);
         let mut chosen: Vec<(u64, u32, u64)> = Vec::new();
         for phase_decode in [true, false] {
-            let order: Vec<u64> = self.running.iter().map(|s| s.req.id).collect();
+            let mut order: Vec<u64> = self.running.iter().map(|s| s.req.id).collect();
+            if !phase_decode && self.srpt_prefill {
+                // B4 item (d): shortest remaining prefill first; stable on admission order.
+                let pend: BTreeMap<u64, u32> = self.running.iter().map(|s| (s.req.id, s.pending())).collect();
+                order.sort_by_key(|id| pend[id]);
+            }
             for seq_id in order {
                 if chosen.len() >= self.cfg.max_seqs_per_step || budget == 0 {
                     break;
@@ -912,8 +1147,15 @@ impl SchedulerCore {
                         budget - ctx_cost
                     };
                     let max_q = (avail / prefill_w).min(u64::from(u32::MAX)) as u32;
-                    let eff_chunk = if self.cfg.has_recurrent { self.cfg.page_tokens } else { self.cfg.prefill_chunk };
-                    let mut q = pending.min(eff_chunk).min(max_q);
+                    let mut q = if self.cfg.has_recurrent && self.recurrent_budget_chunks {
+                        // B4 item (b): largest page multiple within the budget, starting on a boundary.
+                        let m = pending.min(max_q);
+                        let computed = self.running[i].computed;
+                        if computed % pt == 0 && m >= pt { (m / pt) * pt } else { m }
+                    } else {
+                        let eff_chunk = if self.cfg.has_recurrent { pt } else { self.cfg.prefill_chunk };
+                        pending.min(eff_chunk).min(max_q)
+                    };
                     if align {
                         // M1b: even the final prefill chunk is trimmed to the last
                         // page boundary it crosses, so a boundary snapshot is
@@ -953,9 +1195,14 @@ impl SchedulerCore {
                     }
                     continue;
                 }
-                for _ in 0..missing {
-                    let p = self.pop_page();
-                    self.running[i].pages.push(p);
+                if self.superpage_alloc {
+                    let new_pages = self.take_superpage_pages(missing);
+                    self.running[i].pages.extend(new_pages);
+                } else {
+                    for _ in 0..missing {
+                        let p = self.pop_page();
+                        self.running[i].pages.push(p);
+                    }
                 }
                 chosen.push((seq_id, q, cost));
                 budget = budget.saturating_sub(cost);
@@ -1049,7 +1296,7 @@ impl SchedulerCore {
                 self.blocks.register_full_block(h, page);
                 self.blocks.acquire(page);
                 self.cached_pages.insert(k, h);
-                self.hash_page.insert(h, page);
+                self.hash_page.insert(h, page); self.note_cache_change(h);
                 self.tick += 1;
                 self.meta.insert(
                     k,
@@ -1111,6 +1358,7 @@ impl SchedulerCore {
             self.in_flight = Some(inflight);
             return serr(format!("complete_step for plan {plan_id}, in flight is {want}"));
         }
+        self.last_plan_id = Some(plan_id);
         let by_id: BTreeMap<u64, &SeqResult> = results.iter().map(|r| (r.seq_id, r)).collect();
         if by_id.len() != results.len() || by_id.len() != inflight.entries.len()
             || inflight.entries.iter().any(|e| !by_id.contains_key(&e.seq_id))
@@ -1163,7 +1411,7 @@ impl SchedulerCore {
                     let slot = seq.own_snaps.iter().position(|s| *s == cur).expect("current state is owned");
                     seq.own_snaps[slot] = fresh;
                     self.tick += 1;
-                    self.snap_cache.insert(h, CachedSnap { snap: cur, users: 1, last_access: self.tick });
+                    self.snap_cache.insert(h, CachedSnap { snap: cur, users: 1, last_access: self.tick }); self.note_cache_change(h);
                     self.stats.cached_snapshots += 1;
                     if self.persist {
                         self.io.push(IoAction::PersistSnapshot { hash: h, snap: cur });
@@ -1576,6 +1824,235 @@ mod tests {
             }
         }
         panic!("did not finish");
+    }
+
+    #[test]
+    fn b4_srpt_shorter_prefill_goes_first() {
+        let mut c = core(cfg(false, false));
+        c.set_srpt_prefill(true);
+        c.submit(req(1, (1..=20).collect(), 2)).unwrap();
+        c.submit(req(2, vec![1, 2, 3], 2)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 2, "3 pending tokens before 20");
+        assert_eq!(p.seqs()[1].seq_id, 1);
+    }
+
+    #[test]
+    fn b4_srpt_off_and_ties_keep_admission_order() {
+        let mut off = core(cfg(false, false));
+        off.submit(req(1, (1..=20).collect(), 2)).unwrap();
+        off.submit(req(2, vec![1, 2, 3], 2)).unwrap();
+        let p = off.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 1, "flag off: admission order");
+        let mut tie = core(cfg(false, false));
+        tie.set_srpt_prefill(true);
+        tie.submit(req(1, vec![1, 2, 3], 2)).unwrap();
+        tie.submit(req(2, vec![4, 5, 6], 2)).unwrap();
+        let p = tie.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 1, "equal pending: stable");
+    }
+
+    #[test]
+    fn b4_prefixhit_higher_hit_admitted_first() {
+        let mut c = core(cfg(false, true));
+        c.set_prefix_hit_order(true);
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap();
+        let mut shared: Vec<u32> = (1..=12).collect();
+        shared.extend([50, 51]);
+        c.submit(req(3, shared, 1)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 3, "cached prefix admitted first");
+    }
+
+    #[test]
+    fn b4_prefixhit_off_keeps_fcfs_order() {
+        let mut c = core(cfg(false, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap();
+        let mut shared: Vec<u32> = (1..=12).collect();
+        shared.extend([50, 51]);
+        c.submit(req(3, shared, 1)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 2, "flag off: FCFS");
+    }
+
+    #[test]
+    fn b4_superpage_receipt_api_checks_plan_id() {
+        let mut c = core(cfg(false, false));
+        c.set_superpage_alloc(true);
+        c.submit(req(1, (1..=8).collect(), 2)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        let r = fake(&p);
+        c.complete_step(p.plan_id(), &r).unwrap();
+        assert!(c.observe_step_receipt(p.plan_id() + 1, 100).is_err(), "wrong plan id");
+        assert!(c.observe_step_receipt(p.plan_id(), 100).is_ok());
+        assert!(c.observe_step_receipt(p.plan_id(), 100).is_err(), "each receipt counts once");
+    }
+
+    /// Every waiting request's stored key equals the uncached lookup result.
+    fn assert_keys_match_lookup(c: &SchedulerCore) {
+        for r in &c.waiting {
+            if c.requeued.contains(&r.id) {
+                continue;
+            }
+            let want = c.lookup(r).1.len();
+            assert_eq!(c.wait_hits[&r.id].key, want, "request {}", r.id);
+        }
+    }
+
+    #[test]
+    fn b4_prefixhit_cache_lookups_amortized() {
+        let mut c = core(cfg(false, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        let before = c.hit_recomputes;
+        for id in 2..=9u64 {
+            let base = 20 * id as u32;
+            c.submit(req(id, (base..base + 12).collect(), 1)).unwrap();
+        }
+        assert_eq!(c.hit_recomputes - before, 8, "one key computation per arrival");
+        let before = c.hit_recomputes;
+        c.reorder_waiting_by_hits();
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.hit_recomputes - before, 0, "reorder reads stored keys only");
+    }
+
+    #[test]
+    fn b4_prefixhit_block_event_touches_only_affected_requests() {
+        let mut c = core(cfg(false, true));
+        c.set_prefix_hit_order(true);
+        for id in 1..=64u64 {
+            c.submit(req(id, vec![id as u32; 12], 1)).unwrap(); // unrelated prompts
+        }
+        let hot: Vec<u32> = (1..=13).collect();
+        c.submit(req(100, hot.clone(), 1)).unwrap();
+        let chain = c.prompt_chain(&hot, b"test");
+        assert_eq!(chain.len(), 3);
+        for (step, h) in chain.iter().enumerate() {
+            let before = c.hit_recomputes;
+            c.hash_page.insert(*h, rt_page_ref { index: step as u32, generation: 1 });
+            c.note_cache_change(*h);
+            assert_eq!(c.hit_recomputes - before, 1, "step {step}: only the hot request is looked up");
+        }
+        assert_eq!(c.wait_hits[&100].key, 3);
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.waiting_ids()[0], 100, "hot request moves to the front");
+    }
+
+    #[test]
+    fn b4_prefixhit_keys_match_lookup_with_evictions() {
+        let mut c = core(cfg(false, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        let mut b: Vec<u32> = (1..=12).collect();
+        b.push(50);
+        let mut cc: Vec<u32> = (1..=8).collect();
+        cc.extend([60, 61, 62, 63, 64]);
+        let mut d: Vec<u32> = (1..=12).collect();
+        d.push(70);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap();
+        c.submit(req(3, b, 1)).unwrap();
+        c.submit(req(4, (200..=205).collect(), 1)).unwrap();
+        c.submit(req(5, cc, 1)).unwrap();
+        c.submit(req(6, d, 1)).unwrap();
+        assert_keys_match_lookup(&c);
+        assert_eq!(c.wait_hits[&3].key, 3);
+        c.evict_pages(1);
+        assert_keys_match_lookup(&c);
+        assert!(c.wait_hits[&3].key < 3, "the eviction shrank the hit");
+        c.evict_pages(2);
+        assert_keys_match_lookup(&c);
+        c.set_prefix_hit_order(true);
+        c.reorder_waiting_by_hits();
+        assert_keys_match_lookup(&c);
+    }
+
+    #[test]
+    fn b4_prefixhit_keys_match_lookup_recurrent_snapshots() {
+        let mut c = core(cfg(true, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        let mut b: Vec<u32> = (1..=12).collect();
+        b.push(50);
+        let mut cc: Vec<u32> = (1..=8).collect();
+        cc.extend([60, 61, 62, 63, 64]);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap();
+        c.submit(req(3, b, 1)).unwrap();
+        c.submit(req(4, cc, 1)).unwrap();
+        assert_keys_match_lookup(&c);
+        c.evict_pages(1);
+        assert_keys_match_lookup(&c);
+        c.evict_pages(2);
+        assert_keys_match_lookup(&c);
+    }
+
+    #[test]
+    fn b4_prefixhit_order_matches_uncached_on_mixed_trace() {
+        let mut c = core(cfg(false, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        let mut b: Vec<u32> = (1..=12).collect();
+        b.push(50);
+        let mut cc: Vec<u32> = (1..=8).collect();
+        cc.extend([60, 61, 62, 63, 64]);
+        let mut d: Vec<u32> = (1..=12).collect();
+        d.push(70);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap(); // no hits
+        c.submit(req(3, b, 1)).unwrap(); // 3 hit blocks
+        c.submit(req(4, (200..=205).collect(), 1)).unwrap(); // no hits
+        c.submit(req(5, cc, 1)).unwrap(); // 2 hit blocks
+        c.submit(req(6, d, 1)).unwrap(); // 3 hit blocks
+        // Uncached reference: look up every waiting request, stable sort by hits descending.
+        let mut keyed: Vec<(usize, u64)> = c.waiting.iter().map(|r| (c.lookup(r).1.len(), r.id)).collect();
+        keyed.sort_by(|a, b| b.0.cmp(&a.0));
+        let expected: Vec<u64> = keyed.iter().map(|k| k.1).collect();
+        assert_eq!(expected, vec![3, 6, 5, 2, 4]);
+        c.set_prefix_hit_order(true);
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.waiting_ids(), expected);
+    }
+
+    #[test]
+    fn b4_prefixhit_requeue_cancel_front() {
+        let mut c = core(cfg(false, false));
+        c.submit(req(1, vec![1, 2, 3], 4)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        let r = fake(&p);
+        c.complete_step(p.plan_id(), &r).unwrap();
+        c.submit(req(2, vec![4, 5, 6], 4)).unwrap();
+        c.preempt(0);
+        assert_eq!(c.waiting_ids(), vec![1, 2]);
+        assert!(c.cancel_waiting(1), "requeued request at the front is cancelled");
+        assert_eq!(c.waiting_ids(), vec![2]);
+        assert!(c.requeued.is_empty());
+        assert!(!c.cancel_waiting(1), "second cancel finds nothing");
+    }
+
+    #[test]
+    fn b4_prefixhit_requeue_preempt_twice_with_arrivals() {
+        let mut c = core(cfg(false, false));
+        c.set_prefix_hit_order(true);
+        c.submit(req(1, vec![1, 2, 3], 4)).unwrap();
+        c.submit(req(2, vec![4, 5, 6], 4)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        let r = fake(&p);
+        c.complete_step(p.plan_id(), &r).unwrap();
+        c.preempt(0); // id 1
+        c.preempt(0); // id 2, now in front of 1
+        assert_eq!(c.waiting_ids(), vec![2, 1], "later preemption goes in front");
+        assert_eq!(c.requeued.len(), 2);
+        c.submit(req(3, vec![7, 8, 9], 4)).unwrap();
+        c.reorder_waiting_by_hits();
+        assert_eq!(c.waiting_ids(), vec![2, 1, 3], "requeued stay in front, arrivals after");
+        assert!(c.cancel_waiting(3));
+        c.submit(req(3, vec![7, 8, 9], 4)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 2, "front requeued request admitted first");
+        assert!(c.waiting_ids().is_empty(), "all three admitted in one pass");
+        assert!(c.requeued.is_empty(), "admission removes every requeued id");
     }
 
     #[test]
@@ -2064,6 +2541,294 @@ mod tests {
         assert_eq!(rows[0].query_len, 1);
         assert_eq!(rows[1].seq_id, 2);
         assert_eq!(rows[1].query_len, 5);
+    }
+
+    // ---- B4 replay (gate R; amendment A1) --------------------------------
+    // Cost model calibrated to measured engine numbers (owner-supplied), integer
+    // microseconds. Decode: 12.4 ms at 8k context, 14.9 ms at 32k, linear between
+    // and extrapolated outside. Prefill: 2048-token chunk 1.29 s at context 0 and
+    // 2.13 s at context 30k, i.e. 630 us/token rising linearly by 410 us per 30k.
+    const DEC_US_8K: i64 = 12_400;
+    const DEC_US_32K: i64 = 14_900;
+    const PF_TOKEN_US: i64 = 630;
+    const PF_TOKEN_CTX_US: i64 = 410;
+
+    fn dec_step_us(ctx: i64) -> i64 {
+        DEC_US_8K + (ctx - 8_192) * (DEC_US_32K - DEC_US_8K) / (32_768 - 8_192)
+    }
+
+    fn pf_token_us(ctx: i64) -> i64 {
+        PF_TOKEN_US + ctx.max(0) * PF_TOKEN_CTX_US / 30_000
+    }
+
+    /// Step time: one batched decode step (at the longest decode context), plus each
+    /// prefill chunk at its own context. Assumption: a decode batch costs one decode
+    /// step, because the measured decode number is per step.
+    fn plan_cost_us(plan: &StepPlan) -> i64 {
+        let mut dec = 0i64;
+        let mut pf = 0i64;
+        for s in plan.seqs() {
+            let ctx = i64::from(s.context_len);
+            if s.query_len == 1 {
+                dec = dec.max(dec_step_us(ctx));
+            } else {
+                pf += i64::from(s.query_len) * pf_token_us(ctx);
+            }
+        }
+        dec + pf
+    }
+
+    struct Job {
+        id: u64,
+        arrival_us: i64,
+        prompt: Vec<u32>,
+        max_new: u32,
+    }
+
+    /// 96 requests: prompt classes 512 / 2k / 8k / 32k (40 / 30 / 20 / 10 %),
+    /// outputs 16..=255 tokens, and a quarter of them start with one shared
+    /// 1024-token prefix. Arrivals are spaced so that the offered load is
+    /// `load_pct` percent of serial capacity, where capacity is 1 / mean serial
+    /// service time (prefill at context 0 plus decode steps at 8k).
+    fn replay_jobs(load_pct: i64) -> Vec<Job> {
+        fn lcg(st: &mut u64) -> u64 {
+            *st = st.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            *st >> 33
+        }
+        let mut st = 0x5EED_B4u64;
+        let prefix: Vec<u32> = (0..1024u32).map(|i| i % 499 + 1).collect();
+        let mut raw: Vec<(u64, Vec<u32>, u32)> = Vec::new();
+        for id in 1..=96u64 {
+            let class = match lcg(&mut st) % 100 {
+                0..=39 => 512usize,
+                40..=69 => 2_048,
+                70..=89 => 8_192,
+                _ => 32_768,
+            };
+            let shared = lcg(&mut st) % 4 == 0;
+            let max_new = 16 + (lcg(&mut st) % 240) as u32;
+            let mut prompt: Vec<u32> = if shared { prefix.clone() } else { Vec::new() };
+            prompt.extend((0..class).map(|_| (lcg(&mut st) % 499) as u32 + 1));
+            raw.push((id, prompt, max_new));
+        }
+        let total: i64 = raw
+            .iter()
+            .map(|(_, p, m)| p.len() as i64 * PF_TOKEN_US + i64::from(*m) * DEC_US_8K)
+            .sum();
+        let mean_service = total / raw.len() as i64;
+        let gap = mean_service * 100 / load_pct;
+        raw.into_iter()
+            .enumerate()
+            .map(|(i, (id, prompt, max_new))| Job { id, arrival_us: i as i64 * gap, prompt, max_new })
+            .collect()
+    }
+
+    struct Replay {
+        p99_tbt_us: i64,
+        p99_ttft_us: i64,
+        prefix_hit_tokens: u64,
+        preemptions: u64,
+        digest: u64,
+    }
+
+    fn p99(v: &mut [i64]) -> i64 {
+        if v.is_empty() {
+            return 0;
+        }
+        v.sort_unstable();
+        v[(v.len() * 99).div_ceil(100) - 1]
+    }
+
+    /// Runs the replay at `load_pct` with `setup` applied to the core (the flag
+    /// under test). The schedule digest folds every plan's SHA-256 digest in order.
+    fn run_policy(load_pct: i64, setup: impl FnOnce(&mut SchedulerCore)) -> Replay {
+        let jobs = replay_jobs(load_pct);
+        let arrival: BTreeMap<u64, i64> = jobs.iter().map(|j| (j.id, j.arrival_us)).collect();
+        let prompt_len: BTreeMap<u64, i64> = jobs.iter().map(|j| (j.id, j.prompt.len() as i64)).collect();
+        let cfg = SchedulerConfig {
+            page_tokens: 16,
+            page_count: 32_768,
+            // Align-mode boundary states need room: 64 starved the cache (zero hits).
+            snapshot_count: 4_096,
+            vocab_size: 512,
+            has_recurrent: true,
+            mode: Mode::Deterministic,
+            max_running: 8,
+            max_seqs_per_step: 16,
+            token_budget: 512,
+            prefill_chunk: 256,
+            prefix_cache: true,
+        };
+        let mut c = core(cfg);
+        setup(&mut c);
+        let mut gen: BTreeMap<u64, i64> = BTreeMap::new();
+        let mut last_at: BTreeMap<u64, i64> = BTreeMap::new();
+        let mut tbt = Vec::new();
+        let mut ttft = Vec::new();
+        let mut acc: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut clock = 0i64;
+        let mut next = 0usize;
+        loop {
+            while next < jobs.len() && jobs[next].arrival_us <= clock {
+                let j = &jobs[next];
+                c.submit(req(j.id, j.prompt.clone(), j.max_new)).unwrap();
+                next += 1;
+            }
+            let Some(plan) = c.next_step().unwrap() else {
+                if next < jobs.len() {
+                    clock = clock.max(jobs[next].arrival_us);
+                    continue;
+                }
+                break;
+            };
+            clock += plan_cost_us(&plan);
+            for b in digest(&plan) {
+                acc = (acc ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            let results = fake(&plan);
+            for s in plan.seqs() {
+                let id = s.seq_id;
+                let known = prompt_len[&id] + gen.get(&id).copied().unwrap_or(0);
+                let end = i64::from(s.context_len) + i64::from(s.query_len);
+                if end == known {
+                    *gen.entry(id).or_insert(0) += 1;
+                    match last_at.insert(id, clock) {
+                        None => ttft.push(clock - arrival[&id]),
+                        Some(prev) => tbt.push(clock - prev),
+                    }
+                }
+            }
+            c.complete_step(plan.plan_id(), &results).unwrap();
+        }
+        c.check_conservation().unwrap();
+        let st = c.stats();
+        assert_eq!(st.finished, jobs.len() as u64, "every request finishes");
+        Replay {
+            p99_tbt_us: p99(&mut tbt),
+            p99_ttft_us: p99(&mut ttft),
+            prefix_hit_tokens: st.prefix_hit_tokens,
+            preemptions: st.preemptions,
+            digest: acc,
+        }
+    }
+
+    fn print_replay(load: i64, name: &str, r: &Replay) {
+        println!(
+            "B4-REPLAY load={load} policy={name} p99_tbt_ms={} p99_ttft_ms={} prefix_hit_tokens={} preemptions={} schedule_digest={:016x}",
+            r.p99_tbt_us / 1000,
+            r.p99_ttft_us / 1000,
+            r.prefix_hit_tokens,
+            r.preemptions,
+            r.digest
+        );
+    }
+
+    /// B4 candidate configuration (amendment A2): every policy flag this campaign has kept,
+    /// enabled together. Cycles extend this function only; the replay harness above is the
+    /// gate and must not change inside a cycle.
+    fn b4_candidate(c: &mut SchedulerCore) {
+        // Items (a) and (b): VelServe calibrated budget, and budget-sized chunks inside it.
+        if let Some(n) = b4_calibrated_budget() {
+            c.set_budget_override(Some(n));
+            c.set_recurrent_budget_chunks(true);
+        }
+        // Item (c): superpage handout behind its band governor.
+        c.set_superpage_alloc(true);
+        // Item (e): prefix-hit-aware waiting order. Item (d) (SRPT) is implemented and
+        // tested but not enabled: its replay falsifier F-d failed (TTFT rose at 50% and 80%).
+        c.set_prefix_hit_order(true);
+    }
+
+    /// Calibrated budget for the replay (B4 item a): fit Eq. (1) to a synthetic log
+    /// built from the same cost terms, then N* for S_D = 100 ms, delta = 5 ms, 1 %
+    /// share (beta 1, alpha 0.99, k 0, o_bar 100), reference 8 decode seqs at 8k.
+    fn b4_calibrated_budget() -> Option<u32> {
+        use crate::rt::b4_policy::{calibrate, CalibSample};
+        let mut log = Vec::new();
+        for p in [0i64, 128, 256, 512] {
+            for b in [1i64, 8, 16] {
+                for ctx in [1_024i64, 8_192, 16_384, 30_000] {
+                    let t = dec_step_us(ctx) + p * pf_token_us(ctx);
+                    log.push(CalibSample { prefill_tokens: p, decode_seqs: b, ctx_term: ctx, t_us: t });
+                }
+            }
+        }
+        let (_, budget) = calibrate(&log, 1_000_000, 990_000, 0, 100, 95_000, 8, 8_192, 512).ok()?;
+        (!budget.infeasible).then_some(budget.n_star as u32)
+    }
+
+    #[test]
+    fn b4_velserve_budget_override_caps_step() {
+        let mut k = cfg(false, false);
+        k.prefill_chunk = 6;
+        let mut c = core(k);
+        c.set_budget_override(Some(4));
+        c.submit(req(1, (1..=13).collect(), 2)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].query_len, 4, "calibrated budget caps the step");
+    }
+
+    #[test]
+    fn b4_velserve_budget_override_off_is_default() {
+        let mut k = cfg(false, false);
+        k.prefill_chunk = 6;
+        let mut c = core(k);
+        c.submit(req(1, (1..=13).collect(), 2)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].query_len, 6, "no override: configured chunk");
+    }
+
+    #[test]
+    fn b4_chunk_budget_sized_recurrent_aligned() {
+        let mut c = core(cfg(true, false));
+        c.set_recurrent_budget_chunks(true);
+        c.submit(req(1, (1..=13).collect(), 2)).unwrap();
+        assert_eq!(chunk_trace(&mut c), vec![(0, 12), (12, 1), (13, 1)]);
+    }
+
+    #[test]
+    fn b4_chunk_default_is_page_sized() {
+        let mut c = core(cfg(true, false));
+        c.submit(req(1, (1..=13).collect(), 2)).unwrap();
+        assert_eq!(chunk_trace(&mut c), vec![(0, 4), (4, 4), (8, 4), (12, 1), (13, 1)]);
+    }
+
+    #[test]
+    fn b4_candidate_differs_from_baseline() {
+        let base = run_policy(80, |_| {});
+        let cand = run_policy(80, b4_candidate);
+        assert_ne!(base.digest, cand.digest, "flag not wired: candidate schedule identical to baseline");
+    }
+
+    /// (context_len, query_len) of every step of a single-request run.
+    fn chunk_trace(c: &mut SchedulerCore) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        while let Some(p) = c.next_step().unwrap() {
+            let s = p.seqs()[0];
+            out.push((s.context_len, s.query_len));
+            let r = fake(&p);
+            c.complete_step(p.plan_id(), &r).unwrap();
+            c.check_conservation().unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn b4_replay_runs_and_prints() {
+        for load in [50i64, 80] {
+            let base = run_policy(load, |_| {});
+            print_replay(load, "baseline", &base);
+            let cand = run_policy(load, b4_candidate);
+            print_replay(load, "candidate", &cand);
+        }
+    }
+
+    #[test]
+    fn b4_replay_is_deterministic() {
+        let a = run_policy(80, |_| {});
+        let b = run_policy(80, |_| {});
+        assert_eq!(a.digest, b.digest);
+        assert_eq!((a.p99_tbt_us, a.p99_ttft_us, a.prefix_hit_tokens), (b.p99_tbt_us, b.p99_ttft_us, b.prefix_hit_tokens));
     }
 }
 
