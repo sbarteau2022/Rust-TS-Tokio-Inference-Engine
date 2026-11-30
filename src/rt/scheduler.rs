@@ -292,6 +292,10 @@ pub struct SchedulerCore {
     budget_override: Option<u32>,
     /// B4 item (b), default off: budget-sized, page-aligned recurrent prefill chunks.
     recurrent_budget_chunks: bool,
+    /// B4 item (c), default off: superpage handout (contiguous runs of 2^k base pages).
+    superpage_alloc: bool,
+    /// B4 item (c): band governor choosing k (used only when superpage_alloc is on).
+    sp_gov: super::b4_superpage::SuperpageGovernor,
     /// Audit only: every evicted block, when enabled.
     eviction_log: Option<Vec<EvictedBlock>>,
 }
@@ -367,6 +371,8 @@ impl SchedulerCore {
             step_budget: StepBudget::FLAT,
             budget_override: None,
             recurrent_budget_chunks: false,
+            superpage_alloc: false,
+            sp_gov: super::b4_superpage::SuperpageGovernor::new(0, 4, 2, 8, 2, 1),
             eviction_log: None,
         })
     }
@@ -385,6 +391,11 @@ impl SchedulerCore {
     /// budget and start on a page boundary; false (default) = page-sized chunks.
     pub fn set_recurrent_budget_chunks(&mut self, on: bool) {
         self.recurrent_budget_chunks = on;
+    }
+
+    /// B4 item (c): superpage handout behind the band governor (default off).
+    pub fn set_superpage_alloc(&mut self, on: bool) {
+        self.superpage_alloc = on;
     }
 
     pub fn set_step_budget(&mut self, budget: StepBudget) {
@@ -763,6 +774,39 @@ impl SchedulerCore {
         }
     }
 
+    /// B4 item (c): hand out `n` base pages as contiguous runs of the governor's
+    /// superpage length when a run exists; otherwise the lowest free page, and the
+    /// governor is told about the fallback. Block-table entries stay one per base page.
+    fn take_superpage_pages(&mut self, n: usize) -> Vec<rt_page_ref> {
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            let want = (1usize << self.sp_gov.k()).min(n - out.len()) as u32;
+            match super::b4_superpage::lowest_run(self.free_pages.iter().map(|&(i, _)| i), want) {
+                Some(indices) => {
+                    for i in indices {
+                        out.push(self.take_free_page(i));
+                    }
+                }
+                None => {
+                    self.sp_gov.fragmented();
+                    out.push(self.pop_page());
+                }
+            }
+        }
+        out
+    }
+
+    /// Remove the free page with base index `index` (any generation) from the free set.
+    fn take_free_page(&mut self, index: u32) -> rt_page_ref {
+        let key = *self
+            .free_pages
+            .range((index, 0)..=(index, u32::MAX))
+            .next()
+            .expect("run indices are free");
+        self.free_pages.remove(&key);
+        rt_page_ref { index: key.0, generation: key.1 }
+    }
+
     fn pop_page(&mut self) -> rt_page_ref {
         let (index, generation) = self.free_pages.pop_first().expect("reserved by caller");
         rt_page_ref { index, generation }
@@ -978,9 +1022,14 @@ impl SchedulerCore {
                     }
                     continue;
                 }
-                for _ in 0..missing {
-                    let p = self.pop_page();
-                    self.running[i].pages.push(p);
+                if self.superpage_alloc {
+                    let new_pages = self.take_superpage_pages(missing);
+                    self.running[i].pages.extend(new_pages);
+                } else {
+                    for _ in 0..missing {
+                        let p = self.pop_page();
+                        self.running[i].pages.push(p);
+                    }
                 }
                 chosen.push((seq_id, q, cost));
                 budget = budget.saturating_sub(cost);
@@ -988,6 +1037,11 @@ impl SchedulerCore {
         }
         if chosen.is_empty() {
             return Ok(None);
+        }
+        if self.superpage_alloc {
+            // Receipt for the governor: this step's total cost.
+            let cost: u64 = chosen.iter().map(|c| c.2).sum();
+            self.sp_gov.observe(cost);
         }
         let mut steps = Vec::with_capacity(chosen.len());
         let mut entries = Vec::with_capacity(chosen.len());
@@ -2280,6 +2334,8 @@ mod tests {
             c.set_budget_override(Some(n));
             c.set_recurrent_budget_chunks(true);
         }
+        // Item (c): superpage handout behind its band governor.
+        c.set_superpage_alloc(true);
     }
 
     /// Calibrated budget for the replay (B4 item a): fit Eq. (1) to a synthetic log
