@@ -30,3 +30,20 @@ S1-opt C1 (certified, ratio 1.112) - B1 SSD KV tier (restore 104 ms vs 14.5-30 s
 4. **Metal 4.1 int4+E8M0**: parity 10/10, throughput falsified; the kernel runs at 1/7.8 of its own roofline (20-33 GB/s vs B0's 157). Occupancy, not the format.
 5. **Batching is the remaining lever**: ~2.7x throughput ceiling at B=8, ~3.5x with 4x KV compression.
 6. **Eviction policy has a crossover.** On this machine the KV budget is ~15.4 GiB, so ~23 concurrent 32k sessions. Below that, no eviction policy can win; above it, leaf-first LRU recomputes ~5.1x the compulsory floor and a clairvoyant arm removes ~71% of the avoidable work.
+
+## Update 2026-11-30 ~00:30 — M6 round 2 merged (6a3f3eb)
+
+Preregistered before measurement; pressure gate passed on all 10 fresh seeds (2.33-2.96 concurrent live KV / capacity).
+
+| Arm | Recompute tokens | vs previous rung |
+|---|---|---|
+| H0 leaf-first LRU (today's default) | 90.9 M | - |
+| S0' hazard-correct continuation | 52.7 M | **+4244 bp over H0** |
+| R1 value model | 47.4 M | +1026 bp over S0' (borderline spread, unablated) |
+| R1H hyperbolic placement | 55.3 M | **-1608 bp — worse than R1 on every seed** |
+| ORACLE-leaf (headroom) | 36.3 M | - |
+
+7. **Structure wins, geometry loses.** S0' captures 70% of the oracle headroom from one idea: an unanswered `tool_call` means the session is nearly certain to continue, so its tail must not be evicted. Hyperbolic placement lost to a plain value model and even to S0'. With the earlier withdrawn context-trie A/B that is two independent failures; **R1H is closed unless the owner reopens it.**
+8. **The SSD tier dominates every eviction policy.** A 16 GiB tier cuts critical-path prefill by 80%; the best policy alone manages 48%. With the tier present, the policy arms converge within 1.3%, and an unbounded tier erases the policy gap entirely. Implication: paging beats cleverness, so S0' plus the tier is the architecture and further policy sophistication has little left to win.
+9. **That conclusion is not yet paid for.** The simulation wrote ~1.7 TiB per trace with SSD write bandwidth and endurance unmodelled, so the 80% is an upper bound and the P* spill rule marked ~100% of evictions as spills (non-discriminating). Round 3 charges the write cost, derives an admissible spill rate, and replaces the rule with a second knapsack on write bandwidth. Round 3 also lands S0' in the real scheduler behind a flag.
+10. **Crossover confirmed on the real machine's numbers** (concurrent sessions, KV only / with GDN state): 8k 98/82, **32k 24/23**, 128k 6/6.
