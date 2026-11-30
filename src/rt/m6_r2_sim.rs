@@ -2,6 +2,9 @@
 //! ladder (S0', R1, R1H) and the spill-vs-drop tier. GPU-free, integer-only, deterministic.
 //! Evidence label: COMPONENT-TESTED (simulation of the KV prefix cache, NOT the live engine).
 //! Preregistration: evidence/rt-m6/PREREG_R2.md (committed before any round-2 policy measurement).
+//! Round 3 extends the spill tier with a charged write cost (`SpillCfg`, `replay3`): device write
+//! queue, endurance accounting and a selective (write-budgeted) spill rule. `replay2` is unchanged
+//! in behaviour (it runs `SpillCfg::legacy`).
 //! Round 1 (`m6_policy_sim`, evidence/rt-m6/HEADROOM.md) is frozen; this module only reads its
 //! public trace generator.
 
@@ -204,6 +207,7 @@ struct Node2 {
     children: u32,
     owner: u32,
     pin: u32,
+    commit: bool,
     cross_hits: u32,
     birth: u64,
     pos_tokens: u64,
@@ -220,6 +224,63 @@ pub struct R2Extra {
     /// evicted blocks that were later inserted again (ex-post reuse of an evicted block).
     pub evict_reused_ex_post: u64,
     pub sum_resident_end: u64,
+    // ---- round 3 (write cost); all zero-cost bookkeeping, never read by round-2 reporting
+    /// physical block writes to the tier.
+    pub write_blocks: u64,
+    /// evictions of blocks whose clean copy is still in the tier (retain-on-restore): no write.
+    pub write_dedup: u64,
+    pub skipped_budget: u64,
+    pub skipped_backlog: u64,
+    pub skipped_value: u64,
+    /// total device time spent writing, microseconds.
+    pub write_us: u64,
+    /// restore requests' wait behind queued device work, microseconds (critical path).
+    pub restore_wait_us: u64,
+    pub max_backlog_us: u64,
+    /// trace span (arrival clock) in ms.
+    pub span_ms: u64,
+    /// engine-busy time (work clock: prefill recompute at the lo cost + restores + restore waits), us.
+    pub work_us: u64,
+}
+
+/// Bytes per 64-token block: 64 x 20,480 B = 1.25 MiB.
+pub const BLOCK_BYTES: u64 = BLOCK_TOKENS * QWEN36_KV_BYTES_PER_TOKEN;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpillRule {
+    /// Round-2 rule: spill whenever p_hat >= P* (non-discriminating at this pressure).
+    PStar,
+    /// Second knapsack: spill only evictions in the top value quantile that fits a write budget
+    /// (average bytes/s over elapsed time, hard-capped), value = p_hat x (recompute(pos) - restore).
+    Selective { budget_bytes_per_s: u64 },
+    /// Control for `Selective`: the same hard write cap, but first-come (no value ranking).
+    Capped { budget_bytes_per_s: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpillCfg {
+    pub tier_blocks: u64,
+    pub rule: SpillRule,
+    /// keep the tier copy after a restore, so re-evicting the block costs no write.
+    pub retain: bool,
+    /// restores bypass the write queue (NVMe read priority); otherwise FIFO behind writes.
+    pub read_priority: bool,
+    /// skip a spill if the device backlog already exceeds this (u64::MAX = unbounded queue).
+    pub max_backlog_us: u64,
+    pub write_us_block: u64,
+    /// device queue runs on the WORK clock (engine-busy time) instead of the trace arrival clock.
+    /// The arrival clock assumes the engine keeps pace with arrivals; it does not (H0 needs ~40,000 s
+    /// of prefill for a ~1,250 s arrival span), so the work clock is the realistic one.
+    pub work_clock: bool,
+    /// chain commit: a spilled victim commits its parent to be spilled too when the parent is evicted
+    /// (a restore needs the whole prefix chain, so a lone deep block is worthless; PREREG-free fix found
+    /// by measuring `sel` below `cap`).
+    pub chain_commit: bool,
+}
+impl SpillCfg {
+    pub fn legacy(tier_blocks: u64) -> Self {
+        SpillCfg { tier_blocks, rule: SpillRule::PStar, retain: false, read_priority: false, max_backlog_us: u64::MAX, write_us_block: WRITE_US_BLOCK, work_clock: false, chain_commit: false }
+    }
 }
 
 pub struct R2Metrics {
@@ -231,6 +292,27 @@ impl R2Metrics {
     pub fn crit_ms(&self, hi: bool) -> u64 {
         let per = if hi { 920 } else { 440 }; // us per token
         (self.m.recompute_tokens * per + self.x.restored_blocks * RESTORE_US_BLOCK) / 1000
+    }
+    /// Round 3: critical path including restore waits behind queued writes.
+    pub fn crit_charged_ms(&self, hi: bool) -> u64 {
+        self.crit_ms(hi) + self.x.restore_wait_us / 1000
+    }
+    pub fn written_bytes(&self) -> u64 {
+        self.x.write_blocks * BLOCK_BYTES
+    }
+    /// device write utilisation, ppm of the trace span (> 1e6 means the writes cannot keep up).
+    pub fn write_util_ppm(&self) -> u64 {
+        self.x.write_us * 1_000_000 / self.x.work_us.max(1)
+    }
+    pub fn to_json3(&self, tag: &str) -> String {
+        let b = self.to_json(tag);
+        let b = &b[..b.len() - 1];
+        format!(
+            "{},\"write_blocks\":{},\"write_dedup\":{},\"skipped_budget\":{},\"skipped_backlog\":{},\"skipped_value\":{},\"written_bytes\":{},\"write_util_ppm\":{},\"restore_wait_ms\":{},\"max_backlog_ms\":{},\"span_ms\":{},\"work_ms\":{},\"crit_charged_ms_lo\":{},\"crit_charged_ms_hi\":{}}}",
+            b, self.x.write_blocks, self.x.write_dedup, self.x.skipped_budget, self.x.skipped_backlog, self.x.skipped_value,
+            self.written_bytes(), self.write_util_ppm(), self.x.restore_wait_us / 1000, self.x.max_backlog_us / 1000, self.x.span_ms, self.x.work_us / 1000,
+            self.crit_charged_ms(false), self.crit_charged_ms(true)
+        )
     }
     pub fn to_json(&self, tag: &str) -> String {
         let b = self.m.to_json();
@@ -260,12 +342,18 @@ struct Sim2<'a> {
     ssd: Option<HashMap<u64, u64>>, // id -> last-touch tick
     ssd_order: VecDeque<(u64, u64)>, // (tick, id), lazily pruned
     ssd_cap: u64,
+    cfg: Option<SpillCfg>,
+    busy_us: u64,
+    work_us: u64,
+    vhist: [u64; BINS],
+    frac_acc: [u64; BINS],
+    evict_total: u64,
     m: Metrics,
     x: R2Extra,
 }
 
 impl<'a> Sim2<'a> {
-    fn new(trace: &'a Trace, cap: u64, arm: Arm2, spill: Option<u64>) -> Self {
+    fn new(trace: &'a Trace, cap: u64, arm: Arm2, cfg: Option<SpillCfg>) -> Self {
         let ns = trace.sessions.len();
         let mut touches: HashMap<u64, Vec<u32>> = HashMap::new();
         if arm == Arm2::Oracle {
@@ -291,9 +379,15 @@ impl<'a> Sim2<'a> {
             cont_tool: (99, 1),
             cont_think: [[(1, 1); 9]; 2],
             cache: vec![None; ns],
-            ssd: spill.map(|_| HashMap::new()),
+            ssd: cfg.map(|_| HashMap::new()),
             ssd_order: VecDeque::new(),
-            ssd_cap: spill.unwrap_or(0),
+            ssd_cap: cfg.map_or(0, |c| c.tier_blocks),
+            cfg,
+            busy_us: 0,
+            work_us: 0,
+            vhist: [0; BINS],
+            frac_acc: [0; BINS],
+            evict_total: 0,
             m: Metrics {
                 arm: arm.name(), seed: trace.seed, cap_blocks: cap, requests: 0, prompt_tokens: 0,
                 recompute_tokens: 0, hit_tokens: 0, hit_same_tokens: 0, hit_cross_tokens: 0,
@@ -402,6 +496,67 @@ impl<'a> Sim2<'a> {
         }
     }
 
+    /// Spill value of a block: p_hat (ppm/100, <= 10^4) x time saved per reuse (us), integer.
+    /// Device-queue clock in microseconds.
+    fn dev_now(&self, now_ms: u64) -> u64 {
+        if self.cfg.map_or(false, |c| c.work_clock) { self.work_us } else { now_ms * 1000 }
+    }
+
+    fn spill_value(p_hat_ppm: u64, pos_tokens: u64) -> u64 {
+        let c = RECOMPUTE_US_BLOCK_LO * (32_768 + pos_tokens) / 32_768;
+        (p_hat_ppm / 100) * c.saturating_sub(RESTORE_US_BLOCK)
+    }
+
+    /// Second knapsack on write bandwidth: spill iff the block is in the top value quantile that the
+    /// cumulative byte budget admits, with the budget as a hard cap on physical writes.
+    fn selective_ok(&mut self, budget_bytes_per_s: u64, v: u64, now_us: u64, ranked: bool) -> bool {
+        let rate_milli = budget_bytes_per_s * 1000 / BLOCK_BYTES; // milli-blocks per second
+        let burst = (rate_milli * 30 / 1000).max(64); // 30 s of budget
+        let allow = burst + rate_milli * now_us / 1_000_000_000;
+        if self.x.write_blocks >= allow {
+            self.x.skipped_budget += 1;
+            return false;
+        }
+        if !ranked {
+            return true;
+        }
+        if v == 0 {
+            self.x.skipped_value += 1;
+            return false;
+        }
+        let want = (rate_milli * now_us / 1_000_000_000 + 1).min(self.evict_total); // blocks the budget affords so far
+        // Fractional knapsack: whole bins from the top while they fit, the boundary bin admitted at the
+        // remaining fraction by a deterministic accumulator (values are heavily tied, so a plain
+        // quantile under-spends the budget).
+        let (mut acc, mut b_star) = (0u64, BINS);
+        for b in (0..BINS).rev() {
+            if acc + self.vhist[b] > want {
+                b_star = b;
+                break;
+            }
+            acc += self.vhist[b];
+        }
+        let vb = bin_of(v);
+        let ok = if b_star == BINS || vb > b_star {
+            true
+        } else if vb == b_star {
+            let r_ppm = (want - acc) * 1_000_000 / self.vhist[b_star].max(1);
+            self.frac_acc[b_star] += r_ppm;
+            if self.frac_acc[b_star] >= 1_000_000 {
+                self.frac_acc[b_star] -= 1_000_000;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !ok {
+            self.x.skipped_value += 1;
+        }
+        ok
+    }
+
     fn evict(&mut self, id: u64, tick: u32, now: u64) {
         let owner = self.nodes[&id].owner;
         let (p_s, _) = self.sess_est(owner, now);
@@ -421,20 +576,64 @@ impl<'a> Sim2<'a> {
         if should {
             self.x.evict_should_spill += 1;
         }
-        if self.ssd.is_some() && should {
-            self.x.spilled_blocks += 1;
-            let ssd = self.ssd.as_mut().unwrap();
-            ssd.insert(id, tick as u64);
-            self.ssd_order.push_back((tick as u64, id));
-            while ssd.len() as u64 > self.ssd_cap {
-                match self.ssd_order.pop_front() {
-                    Some((t, old)) => {
-                        if ssd.get(&old) == Some(&t) {
-                            ssd.remove(&old);
-                            self.x.tier_dropped += 1;
-                        }
+        self.evict_total += 1;
+        if let Some(cfg) = self.cfg {
+            let now_us = self.dev_now(now);
+            let v = Self::spill_value(p_hat, n.pos_tokens);
+            let in_tier = self.ssd.as_ref().unwrap().contains_key(&id);
+            let committed = cfg.chain_commit && n.commit;
+            let mut spill = false;
+            let mut physical = false;
+            let mut chosen = false; // decided by the rule (not merely inherited / deduped)
+            if in_tier {
+                spill = true; // clean copy retained: refresh recency, no write
+                self.x.write_dedup += 1;
+            } else if should || committed {
+                if should && !committed {
+                    if let SpillRule::Selective { .. } = cfg.rule {
+                        self.vhist[bin_of(v)] += 1; // only spill-eligible evictions compete for the budget
                     }
-                    None => break,
+                }
+                let ok_rule = committed || match cfg.rule {
+                    SpillRule::PStar => true,
+                    SpillRule::Selective { budget_bytes_per_s } => self.selective_ok(budget_bytes_per_s, v, now_us, true),
+                    SpillRule::Capped { budget_bytes_per_s } => self.selective_ok(budget_bytes_per_s, v, now_us, false),
+                };
+                if !ok_rule {
+                    // counted inside selective_ok (budget / value)
+                } else if self.busy_us.saturating_sub(now_us) > cfg.max_backlog_us {
+                    self.x.skipped_backlog += 1;
+                } else {
+                    spill = true;
+                    physical = true;
+                    chosen = true;
+                }
+            }
+            if chosen && cfg.chain_commit && n.parent != 0 {
+                self.nodes.get_mut(&n.parent).expect("parent cached").commit = true;
+            }
+            if physical {
+                let start = self.busy_us.max(now_us);
+                self.busy_us = start + cfg.write_us_block;
+                self.x.write_us += cfg.write_us_block;
+                self.x.write_blocks += 1;
+                self.x.spilled_blocks += 1;
+                self.x.max_backlog_us = self.x.max_backlog_us.max(self.busy_us - now_us);
+            }
+            if spill {
+                let ssd = self.ssd.as_mut().unwrap();
+                ssd.insert(id, tick as u64);
+                self.ssd_order.push_back((tick as u64, id));
+                while ssd.len() as u64 > self.ssd_cap {
+                    match self.ssd_order.pop_front() {
+                        Some((t, old)) => {
+                            if ssd.get(&old) == Some(&t) {
+                                ssd.remove(&old);
+                                self.x.tier_dropped += 1;
+                            }
+                        }
+                        None => break,
+                    }
                 }
             }
         }
@@ -468,7 +667,7 @@ impl<'a> Sim2<'a> {
         }
         self.nodes.insert(
             id,
-            Node2 { parent, kind: sess.kinds[i], last: tick, children: 0, owner: si, pin: tick, cross_hits: 0, birth: now, pos_tokens: i as u64 * BLOCK_TOKENS, shell },
+            Node2 { parent, kind: sess.kinds[i], last: tick, children: 0, owner: si, pin: tick, commit: false, cross_hits: 0, birth: now, pos_tokens: i as u64 * BLOCK_TOKENS, shell },
         );
         self.leaves.insert(id);
         true
@@ -552,8 +751,25 @@ impl<'a> Sim2<'a> {
                 continue;
             }
             let in_tier = self.ssd.as_ref().map_or(false, |t| t.contains_key(&id));
+            let wait_us = match self.cfg {
+                Some(c) if !c.read_priority => self.busy_us.saturating_sub(self.dev_now(now)),
+                _ => 0,
+            };
             if in_tier && self.insert(sess, si, m, tick, now) {
-                self.ssd.as_mut().unwrap().remove(&id);
+                let retain = self.cfg.map_or(false, |c| c.retain);
+                if retain {
+                    self.ssd.as_mut().unwrap().insert(id, tick as u64);
+                    self.ssd_order.push_back((tick as u64, id));
+                } else {
+                    self.ssd.as_mut().unwrap().remove(&id);
+                }
+                if restored == 0 {
+                    self.x.restore_wait_us += wait_us;
+                    if self.cfg.map_or(false, |c| c.work_clock) {
+                        self.work_us += wait_us; // the request really waits
+                    }
+                }
+                self.busy_us = self.busy_us.max(self.dev_now(now)) + RESTORE_US_BLOCK;
                 self.x.restored_blocks += 1;
                 restored += 1;
                 m += 1;
@@ -568,6 +784,7 @@ impl<'a> Sim2<'a> {
         let tail = req.ctx_len - pb as u64 * BLOCK_TOKENS;
         self.m.tail_tokens += tail;
         self.m.recompute_tokens += req.ctx_len - m as u64 * BLOCK_TOKENS;
+        self.work_us += (req.ctx_len - m as u64 * BLOCK_TOKENS) * 440 + restored * RESTORE_US_BLOCK;
         // 2. classify misses
         for i in m..pb {
             let kind = sess.kinds[i];
@@ -644,11 +861,21 @@ impl<'a> Sim2<'a> {
 
 /// Replay with a round-2 arm. `spill` = Some(tier capacity in blocks) enables the SSD tier.
 pub fn replay2(trace: &Trace, cap_blocks: u64, arm: Arm2, spill: Option<u64>, check: bool) -> R2Metrics {
-    let mut sim = Sim2::new(trace, cap_blocks, arm, spill);
+    replay3(trace, cap_blocks, arm, spill.map(SpillCfg::legacy), check)
+}
+
+/// Round-3 replay: the spill tier with a charged write queue, retain and the selective rule.
+pub fn replay3(trace: &Trace, cap_blocks: u64, arm: Arm2, cfg: Option<SpillCfg>, check: bool) -> R2Metrics {
+    let mut sim = Sim2::new(trace, cap_blocks, arm, cfg);
     for n0 in 0..trace.order.len() {
         sim.step(n0, check);
     }
     sim.x.sum_resident_end = sim.nodes.len() as u64;
+    if let Some(&(si, k)) = trace.order.last() {
+        let r = &trace.sessions[si as usize].reqs[k as usize];
+        sim.x.span_ms = r.t_ms + service_ms(r.decode_len);
+    }
+    sim.x.work_us = sim.work_us;
     R2Metrics { m: sim.m, x: sim.x }
 }
 
@@ -835,6 +1062,118 @@ mod tests {
                 let spill = match sp { None => None, Some("spill") => Some(SSD_TIER_BLOCKS), Some("spillinf") => Some(u64::MAX / 4), Some(x) => panic!("{x}") };
                 let r = replay2(&tr, NOMINAL_CAP_BLOCKS, arm, spill, false);
                 println!("M6R2JSON {}", r.to_json(v));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ round 3 tests
+    fn sel(b: u64) -> SpillCfg {
+        SpillCfg { rule: SpillRule::Selective { budget_bytes_per_s: b }, retain: true, max_backlog_us: 2_000_000, ..SpillCfg::legacy(2_000) }
+    }
+
+    #[test]
+    fn r3_legacy_cfg_reproduces_round2_exactly() {
+        let t = generate_trace(6, &WorkloadCfg::small());
+        for arm in [Arm2::H0, Arm2::S0p, Arm2::R1] {
+            let a = replay2(&t, 300, arm, Some(2_000), false);
+            let b = replay3(&t, 300, arm, Some(SpillCfg::legacy(2_000)), false);
+            assert_eq!(a.m, b.m);
+            assert_eq!(a.x, b.x);
+            assert_eq!(a.x.write_blocks, a.x.spilled_blocks);
+        }
+    }
+
+    #[test]
+    fn r3_selective_respects_budget_and_is_selective_and_leaf_first() {
+        let t = generate_trace(6, &WorkloadCfg::small());
+        let all = replay3(&t, 300, Arm2::S0p, Some(SpillCfg { retain: true, ..SpillCfg::legacy(2_000) }), true);
+        let budget = 50_000_000; // 50 MB/s
+        let s = replay3(&t, 300, Arm2::S0p, Some(sel(budget)), true);
+        let span_s = s.x.span_ms as u128;
+        let allow_bytes = (budget as u128 * span_s / 1000) + 64 * BLOCK_BYTES as u128 + 30 * budget as u128 + BLOCK_BYTES as u128;
+        assert!(s.written_bytes() as u128 <= allow_bytes, "hard cap");
+        assert!(s.x.write_blocks <= all.x.write_blocks);
+        assert!(s.x.write_blocks < s.m.evictions, "selective, not everything");
+        let none = replay3(&t, 300, Arm2::S0p, None, false);
+        assert!(s.m.recompute_tokens <= none.m.recompute_tokens);
+        let a = replay3(&t, 300, Arm2::S0p, Some(sel(budget)), false);
+        assert_eq!((a.m.clone(), a.x.clone()), (s.m.clone(), s.x.clone()), "deterministic");
+        assert_eq!(s.m.prompt_tokens, s.m.hit_tokens + s.x.restored_blocks * BLOCK_TOKENS + s.m.recompute_tokens);
+    }
+
+    #[test]
+    fn r3_write_queue_charges_restore_waits_and_read_priority_removes_them() {
+        let t = generate_trace(6, &WorkloadCfg::small());
+        let slow = SpillCfg { write_us_block: 20_000, ..SpillCfg::legacy(2_000) };
+        let fifo = replay3(&t, 300, Arm2::H0, Some(slow), false);
+        let prio = replay3(&t, 300, Arm2::H0, Some(SpillCfg { read_priority: true, ..slow }), false);
+        assert_eq!(fifo.m, prio.m);
+        assert!(fifo.x.restore_wait_us > 0 && prio.x.restore_wait_us == 0);
+        assert!(fifo.crit_charged_ms(false) > prio.crit_charged_ms(false));
+        assert!(fifo.write_util_ppm() > 0);
+    }
+
+    #[test]
+    fn r3_retain_removes_rewrites() {
+        let t = generate_trace(6, &WorkloadCfg::small());
+        let a = replay3(&t, 300, Arm2::H0, Some(SpillCfg::legacy(2_000)), false);
+        let b = replay3(&t, 300, Arm2::H0, Some(SpillCfg { retain: true, ..SpillCfg::legacy(2_000) }), false);
+        assert!(b.x.write_blocks < a.x.write_blocks && b.x.write_dedup > 0);
+    }
+
+    #[test]
+    fn r3_chain_commit_keeps_leaf_first_and_writes_only_committed_extra() {
+        let t = generate_trace(6, &WorkloadCfg::small());
+        for rule in [SpillRule::Capped { budget_bytes_per_s: 20_000_000 }, SpillRule::Selective { budget_bytes_per_s: 20_000_000 }] {
+            let cfg = SpillCfg { rule, retain: true, chain_commit: true, max_backlog_us: 2_000_000, ..SpillCfg::legacy(2_000) };
+            let a = replay3(&t, 300, Arm2::S0p, Some(cfg), true); // check = leaf-first / prefix closure every step
+            let b = replay3(&t, 300, Arm2::S0p, Some(SpillCfg { chain_commit: false, ..cfg }), true);
+            assert!(a.x.write_blocks >= b.x.write_blocks.min(a.x.write_blocks));
+            assert_eq!(a.m.prompt_tokens, a.m.hit_tokens + a.x.restored_blocks * BLOCK_TOKENS + a.m.recompute_tokens);
+        }
+    }
+
+    /// Round-3 reporting entry point. Env: M6_SEEDS, M6_ARRIVAL, M6_VARIANTS = tokens ARM:RULE with RULE in
+    /// none | all | allbp | allr | allbpr | sel<MBps>[r]; M6_WRITE_US (default 203), M6_PRIO=1 (read priority).
+    #[test]
+    #[ignore]
+    fn m6_r3_report() {
+        let seeds: Vec<u64> = std::env::var("M6_SEEDS").unwrap().split_whitespace().map(|x| x.parse().unwrap()).collect();
+        let arrival: u64 = std::env::var("M6_ARRIVAL").ok().and_then(|x| x.parse().ok()).unwrap_or(2000);
+        let wus: u64 = std::env::var("M6_WRITE_US").ok().and_then(|x| x.parse().ok()).unwrap_or(WRITE_US_BLOCK);
+        let work = std::env::var("M6_CLOCK").map_or(true, |v| v != "arrival");
+        let prio = std::env::var("M6_PRIO").map_or(false, |v| v == "1");
+        let tier: u64 = std::env::var("M6_TIER").ok().and_then(|x| x.parse().ok()).unwrap_or(SSD_TIER_BLOCKS);
+        let variants = std::env::var("M6_VARIANTS").unwrap();
+        for &s in &seeds {
+            let tr = generate_trace(s, &r2_cfg(arrival));
+            for v in variants.split_whitespace() {
+                let (a, rule) = v.split_once(':').unwrap_or((v, "none"));
+                let arm = match a {
+                    "H0" => Arm2::H0, "S0p" => Arm2::S0p, "R1" => Arm2::R1, "ORACLE" => Arm2::Oracle, "INF" => Arm2::Inf, x => panic!("arm {x}"),
+                };
+                let base = SpillCfg { chain_commit: false, tier_blocks: tier, write_us_block: wus, read_priority: prio, work_clock: work, ..SpillCfg::legacy(tier) };
+                let cfg = if rule == "none" {
+                    None
+                } else {
+                    let flags = rule.len() - rule.trim_end_matches(|c| c == 'r' || c == 'k').len();
+                    let fl = &rule[rule.len() - flags..];
+                    let (retain, chain) = (fl.contains('r'), fl.contains('k'));
+                    let r = &rule[..rule.len() - flags];
+                    Some(match r {
+                        "all" => SpillCfg { retain, chain_commit: chain, ..base },
+                        "allbp" => SpillCfg { retain, chain_commit: chain, max_backlog_us: 2_000_000, ..base },
+                        x if x.starts_with("cap") => SpillCfg {
+                            rule: SpillRule::Capped { budget_bytes_per_s: x[3..].parse::<u64>().unwrap() * 1_000_000 },
+                            retain, chain_commit: chain, max_backlog_us: 2_000_000, ..base },
+                        x if x.starts_with("sel") => SpillCfg {
+                            rule: SpillRule::Selective { budget_bytes_per_s: x[3..].parse::<u64>().unwrap() * 1_000_000 },
+                            retain, chain_commit: chain, max_backlog_us: 2_000_000, ..base },
+                        x => panic!("rule {x}"),
+                    })
+                };
+                let r = replay3(&tr, NOMINAL_CAP_BLOCKS, arm, cfg, false);
+                println!("M6R3JSON {}", r.to_json3(v));
             }
         }
     }

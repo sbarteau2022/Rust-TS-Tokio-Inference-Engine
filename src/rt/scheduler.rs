@@ -16,6 +16,7 @@
 use super::abi::{self, rt_page_ref, rt_snapshot_ref};
 use super::ctx_trie::{ContextTrie, NodeHash, NodeKind, NodeRecord};
 use super::determinism::{derive_seed, Mode};
+use super::m6_hazard::{HazardStats, SessionHazard, SessionPolicyConfig, SpillVerdict, NO_SESSION};
 use super::pages::{BlockHash, BlockManager};
 use super::plan::{PlanLimits, Sampling, SeqStep, StepPlan};
 use super::policy::{PageMeta, PagePolicy, Placement, PlacementCtx};
@@ -314,6 +315,15 @@ pub struct SchedulerCore {
     hit_recomputes: u64,
     /// Audit only: every evicted block, when enabled.
     eviction_log: Option<Vec<EvictedBlock>>,
+    /// M6 round 3, default OFF (None): S0' hazard-correct session-aware eviction order and, when its
+    /// config carries a spill budget, the selective spill decision. See `m6_hazard`.
+    haz: Option<SessionHazard>,
+    /// Request id -> session id (`bind_session`); only populated while `haz` is on.
+    req_session: BTreeMap<u64, u64>,
+    /// Spill actions decided at eviction (`PersistBlock` / `PersistSnapshot`); the driver must drain
+    /// them right after `next_step` and BEFORE executing that plan (the victim's page may be rewritten
+    /// by the plan itself).
+    spill_io: Vec<IoAction>,
 }
 
 /// Waiting request state for the hit-order reorder (B4 item e).
@@ -425,6 +435,9 @@ impl SchedulerCore {
             chain_index: BTreeMap::new(),
             hit_recomputes: 0,
             eviction_log: None,
+            haz: None,
+            req_session: BTreeMap::new(),
+            spill_io: Vec::new(),
         })
     }
 
@@ -447,6 +460,76 @@ impl SchedulerCore {
     /// B4 item (c): superpage handout behind the band governor (default off).
     pub fn set_superpage_alloc(&mut self, on: bool) {
         self.superpage_alloc = on;
+    }
+
+    /// M6 round 3: S0' session-aware eviction (default None = off = exactly the configured `PagePolicy`).
+    /// `Some(cfg)` replaces victim selection by the hazard-correct order (leaf-first still enforced by
+    /// the candidate filter) and, with `cfg.spill`, replaces creation-time `PersistBlock` writes by
+    /// selective spill-at-eviction (`take_spill_io`). The core reads no clock: the caller feeds
+    /// `note_session_clock`, `bind_session` (before `submit`) and `note_session_done`.
+    pub fn set_session_policy(&mut self, cfg: Option<SessionPolicyConfig>) {
+        self.haz = cfg.map(SessionHazard::new);
+        if self.haz.is_none() {
+            self.req_session.clear();
+            self.spill_io.clear();
+        }
+    }
+
+    /// Associate request `id` with `session` (call before `submit`). No-op while the policy is off.
+    pub fn bind_session(&mut self, request_id: u64, session: u64) {
+        if self.haz.is_some() {
+            self.req_session.insert(request_id, session);
+        }
+    }
+
+    /// Caller's logical time in milliseconds (monotone; never read from a clock here).
+    pub fn note_session_clock(&mut self, now_ms: u64) {
+        if let Some(h) = self.haz.as_mut() {
+            h.set_now(now_ms);
+        }
+    }
+
+    /// A request of `session` completed at `end_ms`; `tool_call` = its decode ended in an unanswered
+    /// tool call (the session is then expected back within seconds).
+    pub fn note_session_done(&mut self, session: u64, tool_call: bool, end_ms: u64) {
+        if let Some(h) = self.haz.as_mut() {
+            h.on_done(session, tool_call, end_ms);
+        }
+    }
+
+    /// Spill actions decided during the last `next_step`(s); empty while the policy or its spill is off.
+    pub fn take_spill_io(&mut self) -> Vec<IoAction> {
+        std::mem::take(&mut self.spill_io)
+    }
+
+    pub fn session_policy_stats(&self) -> Option<HazardStats> {
+        self.haz.as_ref().map(|h| h.stats())
+    }
+
+    fn spill_gates_persist(&self) -> bool {
+        self.haz.as_ref().is_some_and(|h| h.spill_enabled())
+    }
+
+    /// S0' victim: the candidate with the largest eviction key (ties: oldest access, then page index).
+    fn hazard_pick(&mut self, candidates: &[PageMeta]) -> Vec<(rt_page_ref, Placement)> {
+        let mut haz = self.haz.take().expect("hazard policy on");
+        let mut best: Option<(u128, PageMeta)> = None;
+        for m in candidates {
+            let key = m.hash.map_or(u128::MAX, |h| haz.evict_key(&h));
+            let better = match &best {
+                None => true,
+                Some((bk, bm)) => {
+                    key > *bk
+                        || (key == *bk
+                            && (m.last_access, m.page.index, m.page.generation) < (bm.last_access, bm.page.index, bm.page.generation))
+                }
+            };
+            if better {
+                best = Some((key, *m));
+            }
+        }
+        self.haz = Some(haz);
+        best.map(|(_, m)| vec![(m.page, Placement::Drop)]).unwrap_or_default()
     }
 
     /// B4 item (d): shortest-remaining-first ordering of the prefill phase (default off).
@@ -666,6 +749,9 @@ impl SchedulerCore {
         self.orig_prompt_len.insert(req.id, req.prompt.len());
         self.generated_offset.insert(req.id, 0);
         self.index_wait(req.id, &req.prompt, &req.cache_salt);
+        if let (Some(h), Some(&sess)) = (self.haz.as_mut(), self.req_session.get(&req.id)) {
+            h.on_arrival(sess);
+        }
         self.waiting.push_back(req);
         Ok(())
     }
@@ -732,8 +818,12 @@ impl SchedulerCore {
             if candidates.is_empty() {
                 break;
             }
-            let ctx = PlacementCtx { frontier: &frontier, trie: &self.trie };
-            let victims = self.policy.choose_victims_ctx(left.min(candidates.len()), &candidates, &ctx);
+            let victims = if self.haz.is_some() {
+                self.hazard_pick(&candidates)
+            } else {
+                let ctx = PlacementCtx { frontier: &frontier, trie: &self.trie };
+                self.policy.choose_victims_ctx(left.min(candidates.len()), &candidates, &ctx)
+            };
             let mut evicted = 0;
             for (page, placement) in victims {
                 let k = pkey(page);
@@ -750,6 +840,30 @@ impl SchedulerCore {
                 }
                 self.hash_page.remove(&hash); self.note_cache_change(hash);
                 let meta = self.meta.remove(&k);
+                if let Some(mut hz) = self.haz.take() {
+                    if hz.spill_enabled() {
+                        let depth = meta.map_or(0, |m| m.prefix_depth);
+                        let parent = self.blocks_info.get(&hash).and_then(|b| b.parent);
+                        if hz.spill_decision(&hash, u64::from(depth), parent.as_ref()) == SpillVerdict::Spill {
+                            if let Some(bi) = self.blocks_info.get(&hash) {
+                                self.spill_io.push(IoAction::PersistBlock {
+                                    hash,
+                                    parent: bi.parent,
+                                    block_index: depth,
+                                    tokens: bi.tokens.clone(),
+                                    salt: bi.salt.clone(),
+                                    page,
+                                    node: bi.node,
+                                });
+                            }
+                            if let Some(c) = self.snap_cache.get(&hash) {
+                                self.spill_io.push(IoAction::PersistSnapshot { hash, snap: c.snap });
+                            }
+                        }
+                    }
+                    hz.on_block_evicted(&hash);
+                    self.haz = Some(hz);
+                }
                 self.blocks.forget(page);
                 if let Some(log) = self.eviction_log.as_mut() {
                     log.push(EvictedBlock {
@@ -920,6 +1034,7 @@ impl SchedulerCore {
         self.paths.remove(&id);
         self.orig_prompt_len.remove(&id);
         self.generated_offset.remove(&id);
+        self.req_session.remove(&id);
         true
     }
 
@@ -1024,7 +1139,11 @@ impl SchedulerCore {
             self.unindex_wait(req.id);
             let own_snaps: Vec<rt_snapshot_ref> = (0..need_snaps).map(|_| self.pop_snap()).collect();
             self.tick += 1;
+            let hit_sess = self.req_session.get(&req.id).copied();
             for &p in &hit_pages {
+                if let (Some(hz), Some(sess), Some(bh)) = (self.haz.as_mut(), hit_sess, self.cached_pages.get(&pkey(p))) {
+                    hz.on_block_hit(bh, sess);
+                }
                 self.policy.on_access(p, self.tick);
                 if let Some(m) = self.meta.get_mut(&pkey(p)) {
                     m.hits += 1;
@@ -1288,7 +1407,7 @@ impl SchedulerCore {
                     .and_then(|p| p.iter().find(|(_, r)| r.contains(&last)))
                     .map(|(n, _)| *n);
                 let kind = node.and_then(|n| self.trie.get(&n)).map(|n| n.kind);
-                if self.persist {
+                if self.persist && !self.spill_gates_persist() {
                     self.io.push(IoAction::PersistBlock {
                         hash: h,
                         parent,
@@ -1310,6 +1429,11 @@ impl SchedulerCore {
                     PageMeta { page, hash: Some(h), last_access: self.tick, hits: 0, prefix_depth: b as u32, node, kind },
                 );
                 self.policy.on_access(page, self.tick);
+                let rid = self.running[idx].req.id;
+                let owner = self.req_session.get(&rid).copied().unwrap_or(NO_SESSION);
+                if let Some(hz) = self.haz.as_mut() {
+                    hz.on_block_cached(h, owner);
+                }
             }
             last_registered_here = ok;
             self.running[idx].hashes.push(h);
@@ -1321,6 +1445,7 @@ impl SchedulerCore {
     fn finish(&mut self, idx: usize, reason: FinishReason) -> Completion {
         let seq = self.running.remove(idx);
         self.paths.remove(&seq.req.id);
+        self.req_session.remove(&seq.req.id);
         let orig_len = self.orig_prompt_len.remove(&seq.req.id).unwrap_or(seq.req.prompt.len());
         self.generated_offset.remove(&seq.req.id);
         for p in &seq.pages {
@@ -1420,7 +1545,7 @@ impl SchedulerCore {
                     self.tick += 1;
                     self.snap_cache.insert(h, CachedSnap { snap: cur, users: 1, last_access: self.tick }); self.note_cache_change(h);
                     self.stats.cached_snapshots += 1;
-                    if self.persist {
+                    if self.persist && !self.spill_gates_persist() {
                         self.io.push(IoAction::PersistSnapshot { hash: h, snap: cur });
                     }
                 }
@@ -1625,8 +1750,20 @@ pub mod driver {
         Ok(rep)
     }
 
+    /// M6 round 3: write the victims the S0' spill rule selected during the last `next_step`. Must run
+    /// after `next_step` and BEFORE `engine.run` of that plan (the freed pages may be rewritten by it).
+    pub fn drain_spills(core: &mut SchedulerCore, engine: &Engine, sink: &mut dyn PersistSink) -> Result<(), SchedError> {
+        let actions = core.take_spill_io();
+        drain_actions(actions, engine, sink)
+    }
+
     pub fn drain_io(core: &mut SchedulerCore, engine: &Engine, sink: &mut dyn PersistSink) -> Result<(), SchedError> {
-        for a in core.take_io() {
+        let actions = core.take_io();
+        drain_actions(actions, engine, sink)
+    }
+
+    fn drain_actions(actions: Vec<IoAction>, engine: &Engine, sink: &mut dyn PersistSink) -> Result<(), SchedError> {
+        for a in actions {
             match a {
                 IoAction::PersistBlock { hash, parent, block_index, tokens, salt, page, node } => {
                     let page = engine.read_page(page).map_err(|e| SchedError(format!("persist read_page: {e}")))?;
@@ -1716,6 +1853,10 @@ pub mod driver {
                 }
                 match core.next_step()? {
                     Some(plan) => {
+                        match sink.as_mut() {
+                            Some(s) => drain_spills(&mut core, &engine, s.as_mut())?,
+                            None => drop(core.take_spill_io()),
+                        }
                         let out = engine.run(&plan).await.map_err(|e| SchedError(format!("engine: {e}")))?;
                         if let Some(t) = tap.as_mut() {
                             for sq in &out.seqs {
@@ -2860,6 +3001,163 @@ mod tests {
         let b = run_policy(80, |_| {});
         assert_eq!(a.digest, b.digest);
         assert_eq!((a.p99_tbt_us, a.p99_ttft_us, a.prefix_hit_tokens), (b.p99_tbt_us, b.p99_ttft_us, b.prefix_hit_tokens));
+    }
+
+    // ------------------------------------------------------------ M6 round 3: S0' session-aware eviction
+    use crate::rt::m6_hazard::{SessionPolicyConfig, SpillBudget, CUT_THINK_MS};
+
+    fn tight(pages: u32) -> SchedulerConfig {
+        let mut k = cfg(false, true);
+        k.page_count = pages;
+        k
+    }
+
+    fn blocks_of(prompt: &[u32]) -> Vec<BlockHash> {
+        let mut out: Vec<BlockHash> = Vec::new();
+        for ch in prompt.chunks_exact(4) {
+            let h = BlockManager::chain_hash(out.last(), ch, b"test");
+            out.push(h);
+        }
+        out
+    }
+
+    fn serve(c: &mut SchedulerCore, id: u64, session: u64, prompt: Vec<u32>) {
+        c.bind_session(id, session);
+        c.submit(req(id, prompt, 1)).unwrap();
+        run(c, fake);
+    }
+
+    fn evicted_hashes(c: &mut SchedulerCore) -> Vec<BlockHash> {
+        c.take_evicted().into_iter().map(|e| e.hash).collect()
+    }
+
+    #[test]
+    fn m6_open_session_tail_protected_while_tool_call_pending() {
+        let (p1, p2): (Vec<u32>, Vec<u32>) = ((1..=9).collect(), (101..=109).collect());
+        let mut c = core(tight(5));
+        c.set_session_policy(Some(SessionPolicyConfig::default()));
+        c.set_eviction_log(true);
+        c.note_session_clock(1_000);
+        serve(&mut c, 1, 1, p1.clone());
+        c.note_session_done(1, true, 1_500); // unanswered tool_call
+        serve(&mut c, 2, 2, p2.clone());
+        c.note_session_done(2, false, 1_500); // chat turn done, user thinking
+        c.note_session_clock(20_000);
+        serve(&mut c, 3, 3, (201..=206).collect()); // needs 2 pages, 1 free -> evicts exactly one leaf
+        let ev = evicted_hashes(&mut c);
+        assert_eq!(ev, vec![*blocks_of(&p2).last().unwrap()], "the thinking session's tail goes, not the pending tool call's");
+        // control: the configured LRU policy evicts the older (session 1) tail instead
+        let mut l = core(tight(5));
+        l.set_eviction_log(true);
+        serve(&mut l, 1, 1, p1.clone());
+        serve(&mut l, 2, 2, p2);
+        serve(&mut l, 3, 3, (201..=206).collect());
+        assert_eq!(evicted_hashes(&mut l), vec![*blocks_of(&p1).last().unwrap()]);
+    }
+
+    #[test]
+    fn m6_finished_session_tail_ages_out() {
+        let (p1, p2): (Vec<u32>, Vec<u32>) = ((1..=9).collect(), (101..=109).collect());
+        let mut c = core(tight(5));
+        c.set_session_policy(Some(SessionPolicyConfig::default()));
+        c.set_eviction_log(true);
+        serve(&mut c, 1, 1, p1.clone()); // older in LRU order
+        c.note_session_done(1, false, 100_000);
+        serve(&mut c, 2, 2, p2.clone()); // newer in LRU order, but logically finished long ago
+        c.note_session_done(2, false, 0);
+        c.note_session_clock(100_000 + CUT_THINK_MS); // session 2 idle > 180 s -> dead; session 1 idle 180 s -> alive
+        serve(&mut c, 3, 3, (201..=206).collect());
+        assert_eq!(evicted_hashes(&mut c), vec![*blocks_of(&p2).last().unwrap()]);
+    }
+
+    fn pressure_workload(c: &mut SchedulerCore, policy: bool) -> (Vec<[u8; 32]>, Vec<BlockHash>, SchedStats) {
+        let mut digests = Vec::new();
+        for i in 0..14u64 {
+            let sess = i % 4;
+            let base = 1 + (sess as u32) * 40;
+            let prompt: Vec<u32> = (base..base + 9 + (i as u32 % 3) * 4).collect(); // shared per-session prefixes
+            if policy {
+                c.note_session_clock(1_000 * i);
+                c.bind_session(i, sess);
+            }
+            c.submit(req(i, prompt, 2)).unwrap();
+            let (_, d) = run(c, fake);
+            digests.extend(d);
+            if policy {
+                c.note_session_done(sess, i % 3 == 0, 1_000 * i + 300);
+            }
+            // leaf-first: the cached set is prefix-closed after every request
+            let cached: BTreeSet<BlockHash> = c.cached_blocks().iter().map(|b| b.hash).collect();
+            for b in c.cached_blocks() {
+                if let Some(p) = b.parent {
+                    assert!(cached.contains(&p), "orphaned cached block: leaf-first violated");
+                }
+            }
+        }
+        (digests, c.take_evicted().into_iter().map(|e| e.hash).collect(), c.stats())
+    }
+
+    #[test]
+    fn m6_deterministic_and_leaf_first_under_pressure() {
+        let mk = || {
+            let mut c = core(tight(9));
+            c.set_session_policy(Some(SessionPolicyConfig::default()));
+            c.set_eviction_log(true);
+            c
+        };
+        let (mut a, mut b) = (mk(), mk());
+        let ra = pressure_workload(&mut a, true);
+        let rb = pressure_workload(&mut b, true);
+        assert_eq!(ra, rb, "same inputs -> same eviction order, plans and stats");
+        assert!(ra.2.evicted_pages > 0, "workload must evict");
+        assert_eq!(a.session_policy_stats().unwrap().evictions, ra.2.evicted_pages);
+    }
+
+    #[test]
+    fn m6_flag_off_reproduces_h0_exactly() {
+        let mut plain = core(tight(9));
+        plain.set_eviction_log(true);
+        let r0 = pressure_workload(&mut plain, false);
+        // the API is inert while off, including after being switched on and off again
+        let mut off = core(tight(9));
+        off.set_eviction_log(true);
+        off.set_session_policy(Some(SessionPolicyConfig::default()));
+        off.set_session_policy(None);
+        off.set_persist(true);
+        for i in 0..14u64 {
+            off.bind_session(i, i % 4);
+            off.note_session_clock(7 * i);
+            off.note_session_done(i % 4, true, 7 * i);
+        }
+        let r1 = pressure_workload(&mut off, false);
+        assert_eq!(r0, r1);
+        assert!(off.take_spill_io().is_empty() && off.session_policy_stats().is_none());
+    }
+
+    #[test]
+    fn m6_spill_decision_wires_to_the_io_queue_at_eviction_not_creation() {
+        let mut c = core(tight(3));
+        c.set_persist(true);
+        c.set_session_policy(Some(SessionPolicyConfig { spill: Some(SpillBudget::qwen36(1_000_000_000)) }));
+        c.set_eviction_log(true);
+        let p1: Vec<u32> = (1..=9).collect();
+        c.note_session_clock(1_000);
+        serve(&mut c, 1, 1, p1.clone());
+        c.note_session_done(1, true, 1_500);
+        assert!(c.take_io().iter().all(|a| !matches!(a, IoAction::PersistBlock { .. })), "no creation-time writes while spill gating is on");
+        assert!(c.take_spill_io().is_empty());
+        serve(&mut c, 2, 2, (201..=206).collect()); // 3 pages: 2 cached + 1 free, needs 2 -> evicts session 1's leaf
+        let spills = c.take_spill_io();
+        let leaf = *blocks_of(&p1).last().unwrap();
+        assert_eq!(evicted_hashes(&mut c), vec![leaf]);
+        match spills.as_slice() {
+            [IoAction::PersistBlock { hash, block_index, tokens, parent, .. }] => {
+                assert_eq!((*hash, *block_index, tokens.as_slice()), (leaf, 1, &p1[4..8]));
+                assert_eq!(*parent, Some(blocks_of(&p1)[0]));
+            }
+            other => panic!("expected exactly the victim's PersistBlock, got {other:?}"),
+        }
+        assert_eq!(c.session_policy_stats().unwrap().spilled, 1);
     }
 }
 
