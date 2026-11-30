@@ -288,6 +288,10 @@ pub struct SchedulerCore {
     leaf_first: bool,
     /// Weighted, context-aware step budget (VelServe).
     step_budget: StepBudget,
+    /// B4 item (a): optional calibrated token budget (None = cfg.token_budget).
+    budget_override: Option<u32>,
+    /// B4 item (b), default off: budget-sized, page-aligned recurrent prefill chunks.
+    recurrent_budget_chunks: bool,
     /// Audit only: every evicted block, when enabled.
     eviction_log: Option<Vec<EvictedBlock>>,
 }
@@ -361,6 +365,8 @@ impl SchedulerCore {
             blocks_info: BTreeMap::new(),
             leaf_first: true,
             step_budget: StepBudget::FLAT,
+            budget_override: None,
+            recurrent_budget_chunks: false,
             eviction_log: None,
         })
     }
@@ -370,6 +376,17 @@ impl SchedulerCore {
     }
 
     /// Configure VelServe-style weighted, context-aware step budgeting.
+    /// B4 item (a): cap the per-step token budget with a calibrated value (None: off).
+    pub fn set_budget_override(&mut self, n: Option<u32>) {
+        self.budget_override = n;
+    }
+
+    /// B4 item (b): true = recurrent chunks take the largest page multiple within the
+    /// budget and start on a page boundary; false (default) = page-sized chunks.
+    pub fn set_recurrent_budget_chunks(&mut self, on: bool) {
+        self.recurrent_budget_chunks = on;
+    }
+
     pub fn set_step_budget(&mut self, budget: StepBudget) {
         self.step_budget = budget;
     }
@@ -877,7 +894,8 @@ impl SchedulerCore {
         self.admit();
         let pt = self.cfg.page_tokens;
         let align = self.cfg.has_recurrent && self.cfg.prefix_cache;
-        let mut budget = u64::from(self.cfg.token_budget);
+        let cap = self.budget_override.map_or(self.cfg.token_budget, |n| n.min(self.cfg.token_budget));
+        let mut budget = u64::from(cap);
         let decode_w = u64::from(self.step_budget.decode_weight.max(1));
         let prefill_w = u64::from(self.step_budget.prefill_weight.max(1));
         let ctx_w = u64::from(self.step_budget.context_block_weight);
@@ -912,8 +930,15 @@ impl SchedulerCore {
                         budget - ctx_cost
                     };
                     let max_q = (avail / prefill_w).min(u64::from(u32::MAX)) as u32;
-                    let eff_chunk = if self.cfg.has_recurrent { self.cfg.page_tokens } else { self.cfg.prefill_chunk };
-                    let mut q = pending.min(eff_chunk).min(max_q);
+                    let mut q = if self.cfg.has_recurrent && self.recurrent_budget_chunks {
+                        // B4 item (b): largest page multiple within the budget, starting on a boundary.
+                        let m = pending.min(max_q);
+                        let computed = self.running[i].computed;
+                        if computed % pt == 0 && m >= pt { (m / pt) * pt } else { m }
+                    } else {
+                        let eff_chunk = if self.cfg.has_recurrent { pt } else { self.cfg.prefill_chunk };
+                        pending.min(eff_chunk).min(max_q)
+                    };
                     if align {
                         // M1b: even the final prefill chunk is trimmed to the last
                         // page boundary it crosses, so a boundary snapshot is
@@ -2249,7 +2274,87 @@ mod tests {
     /// B4 candidate configuration (amendment A2): every policy flag this campaign has kept,
     /// enabled together. Cycles extend this function only; the replay harness above is the
     /// gate and must not change inside a cycle.
-    fn b4_candidate(_c: &mut SchedulerCore) {}
+    fn b4_candidate(c: &mut SchedulerCore) {
+        // Items (a) and (b): VelServe calibrated budget, and budget-sized chunks inside it.
+        if let Some(n) = b4_calibrated_budget() {
+            c.set_budget_override(Some(n));
+            c.set_recurrent_budget_chunks(true);
+        }
+    }
+
+    /// Calibrated budget for the replay (B4 item a): fit Eq. (1) to a synthetic log
+    /// built from the same cost terms, then N* for S_D = 100 ms, delta = 5 ms, 1 %
+    /// share (beta 1, alpha 0.99, k 0, o_bar 100), reference 8 decode seqs at 8k.
+    fn b4_calibrated_budget() -> Option<u32> {
+        use crate::rt::b4_policy::{calibrate, CalibSample};
+        let mut log = Vec::new();
+        for p in [0i64, 128, 256, 512] {
+            for b in [1i64, 8, 16] {
+                for ctx in [1_024i64, 8_192, 16_384, 30_000] {
+                    let t = dec_step_us(ctx) + p * pf_token_us(ctx);
+                    log.push(CalibSample { prefill_tokens: p, decode_seqs: b, ctx_term: ctx, t_us: t });
+                }
+            }
+        }
+        let (_, budget) = calibrate(&log, 1_000_000, 990_000, 0, 100, 95_000, 8, 8_192, 512).ok()?;
+        (!budget.infeasible).then_some(budget.n_star as u32)
+    }
+
+    #[test]
+    fn b4_velserve_budget_override_caps_step() {
+        let mut k = cfg(false, false);
+        k.prefill_chunk = 6;
+        let mut c = core(k);
+        c.set_budget_override(Some(4));
+        c.submit(req(1, (1..=13).collect(), 2)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].query_len, 4, "calibrated budget caps the step");
+    }
+
+    #[test]
+    fn b4_velserve_budget_override_off_is_default() {
+        let mut k = cfg(false, false);
+        k.prefill_chunk = 6;
+        let mut c = core(k);
+        c.submit(req(1, (1..=13).collect(), 2)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].query_len, 6, "no override: configured chunk");
+    }
+
+    #[test]
+    fn b4_chunk_budget_sized_recurrent_aligned() {
+        let mut c = core(cfg(true, false));
+        c.set_recurrent_budget_chunks(true);
+        c.submit(req(1, (1..=13).collect(), 2)).unwrap();
+        assert_eq!(chunk_trace(&mut c), vec![(0, 12), (12, 1), (13, 1)]);
+    }
+
+    #[test]
+    fn b4_chunk_default_is_page_sized() {
+        let mut c = core(cfg(true, false));
+        c.submit(req(1, (1..=13).collect(), 2)).unwrap();
+        assert_eq!(chunk_trace(&mut c), vec![(0, 4), (4, 4), (8, 4), (12, 1), (13, 1)]);
+    }
+
+    #[test]
+    fn b4_candidate_differs_from_baseline() {
+        let base = run_policy(80, |_| {});
+        let cand = run_policy(80, b4_candidate);
+        assert_ne!(base.digest, cand.digest, "flag not wired: candidate schedule identical to baseline");
+    }
+
+    /// (context_len, query_len) of every step of a single-request run.
+    fn chunk_trace(c: &mut SchedulerCore) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        while let Some(p) = c.next_step().unwrap() {
+            let s = p.seqs()[0];
+            out.push((s.context_len, s.query_len));
+            let r = fake(&p);
+            c.complete_step(p.plan_id(), &r).unwrap();
+            c.check_conservation().unwrap();
+        }
+        out
+    }
 
     #[test]
     fn b4_replay_runs_and_prints() {
