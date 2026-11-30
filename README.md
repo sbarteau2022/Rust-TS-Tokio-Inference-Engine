@@ -113,6 +113,7 @@ cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 * [RT_S1_PAGED_DECODE_DESIGN.md](docs/RT_S1_PAGED_DECODE_DESIGN.md) & [RT_S1_PAGED_DECODE_PREREGISTRATION.md](docs/RT_S1_PAGED_DECODE_PREREGISTRATION.md) — S1 paged decode attention
 * [RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md](docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md) — Metal 4.1 Split-KV throughput (H1 falsified, run 20261129T212719Z)
 * [NEXT_STEPS.md](docs/NEXT_STEPS.md) — Current v2/v3 milestone log
+* [prediction-operator/DESIGN.md](docs/prediction-operator/DESIGN.md) — Prediction operator (PROPOSED, frozen contract): conviction κ as the de-risk observer of the unified MTP / speculative-decode loop (G0 governor + Meta Automaton gate), Elle parity, `ts-rs` bindings
 
 
 ## B4 scheduler policy (COMPONENT-TESTED)
