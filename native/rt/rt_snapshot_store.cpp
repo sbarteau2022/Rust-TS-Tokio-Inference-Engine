@@ -277,6 +277,10 @@ void SnapshotStore::debug_set_generation(uint32_t index, uint32_t generation) {
 void* SnapshotStore::host_row(uint32_t index) {
     if (index >= slots_.size()) fail(RT_INVALID_ARGUMENT, "SnapshotStore::host_row: snapshot index out of range");
     if (floats_ == 0) fail(RT_INVALID_ARGUMENT, "SnapshotStore::host_row: zero-sized snapshots");
+    // Resident-buffer check: the pool array must be the evaluated array this owner allocated (not the placeholder
+    // left by take_device_array(), not a re-formed or foreign array) before anything writes through data<>().
+    if (!device_pool_.is_available() || device_pool_.size() != uint64_t(slots_.size()) * floats_)
+        fail(RT_INVALID_ARGUMENT, "host_row: device pool array is not the resident evaluated array");
     if (use_bf16_) return device_pool_.data<uint16_t>() + uint64_t(index) * floats_;
     return device_pool_.data<float>() + uint64_t(index) * floats_;
 }
