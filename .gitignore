@@ -10,3 +10,6 @@ __pycache__/
 
 /db/
 /skills/
+
+# frontier-loop harness state (records are copied under evidence/)
+frontier-loop/
