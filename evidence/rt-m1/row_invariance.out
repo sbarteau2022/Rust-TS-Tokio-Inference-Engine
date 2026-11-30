@@ -1,0 +1,309 @@
+{"schema":"rt-m1-row-invariance-v1","smoke":false,"arch":"applegpu_g17s","mlx_version_numeric":32005}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":2048}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":6144}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":10240}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":18432}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"rms_norm","shape":"x[M,2048] w[2048]","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"cost":true,"op":"rms_norm","shape":"x[M,2048] w[2048]","M":4,"t_mrow_us":12.42,"t_m1_repeated_us":17.86,"ratio_repeated_over_mrow":1.438}
+{"cost":true,"op":"rms_norm","shape":"x[M,2048] w[2048]","M":8,"t_mrow_us":11.88,"t_m1_repeated_us":16.71,"ratio_repeated_over_mrow":1.406}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":20480}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":36864}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":131072}
+{"cost":true,"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":4,"t_mrow_us":22.44,"t_m1_repeated_us":30.48,"ratio_repeated_over_mrow":1.358}
+{"cost":true,"op":"rms_norm_head","shape":"x[1,16,M,256] w[256]","M":8,"t_mrow_us":24.40,"t_m1_repeated_us":45.77,"ratio_repeated_over_mrow":1.876}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":256}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":512}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":768}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":1024}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":1280}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":2048}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":2304}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"softmax_experts","shape":"x[M,256] precise","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"cost":true,"op":"softmax_experts","shape":"x[M,256] precise","M":4,"t_mrow_us":9.40,"t_m1_repeated_us":13.21,"ratio_repeated_over_mrow":1.405}
+{"cost":true,"op":"softmax_experts","shape":"x[M,256] precise","M":8,"t_mrow_us":9.16,"t_m1_repeated_us":13.32,"ratio_repeated_over_mrow":1.453}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":24}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":40}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":64}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":72}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":128}
+{"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":256}
+{"cost":true,"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":4,"t_mrow_us":12.44,"t_m1_repeated_us":15.98,"ratio_repeated_over_mrow":1.285}
+{"cost":true,"op":"topk_expert_indices(u32)","shape":"softmax+argpartition x[M,256] k=8","M":8,"t_mrow_us":11.90,"t_m1_repeated_us":29.03,"ratio_repeated_over_mrow":2.439}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":20480}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":36864}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":131072}
+{"cost":true,"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":4,"t_mrow_us":14.73,"t_m1_repeated_us":19.29,"ratio_repeated_over_mrow":1.310}
+{"cost":true,"op":"rope","shape":"q[1,16,M,256] dims=64 offset=4096+r","M":8,"t_mrow_us":15.12,"t_m1_repeated_us":34.01,"ratio_repeated_over_mrow":2.250}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":20480}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":36864}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":131072}
+{"cost":true,"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":4,"t_mrow_us":11.94,"t_m1_repeated_us":15.97,"ratio_repeated_over_mrow":1.338}
+{"cost":true,"op":"rope","shape":"q[1,16,M,256] dims=256 offset=4096+r","M":8,"t_mrow_us":12.30,"t_m1_repeated_us":29.38,"ratio_repeated_over_mrow":2.389}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":2048}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":2,"rows_bitwise_equal_to_M1":false,"max_ulp":1,"first_diverging_row":0,"rows_diverging":1,"elems_diverging":1,"elems_total":4096}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":3,"rows_bitwise_equal_to_M1":false,"max_ulp":1,"first_diverging_row":0,"rows_diverging":2,"elems_diverging":2,"elems_total":6144}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":4,"rows_bitwise_equal_to_M1":false,"max_ulp":30657,"first_diverging_row":0,"rows_diverging":4,"elems_diverging":3763,"elems_total":8192}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":5,"rows_bitwise_equal_to_M1":false,"max_ulp":30714,"first_diverging_row":0,"rows_diverging":5,"elems_diverging":4811,"elems_total":10240}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":8,"rows_bitwise_equal_to_M1":false,"max_ulp":30714,"first_diverging_row":0,"rows_diverging":8,"elems_diverging":7429,"elems_total":16384}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":9,"rows_bitwise_equal_to_M1":false,"max_ulp":30714,"first_diverging_row":0,"rows_diverging":9,"elems_diverging":8200,"elems_total":18432}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":16,"rows_bitwise_equal_to_M1":false,"max_ulp":30795,"first_diverging_row":0,"rows_diverging":16,"elems_diverging":14274,"elems_total":32768}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":32,"rows_bitwise_equal_to_M1":false,"max_ulp":30795,"first_diverging_row":0,"rows_diverging":32,"elems_diverging":28642,"elems_total":65536}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":4,"t_mrow_us":15.45,"t_m1_repeated_us":26.96,"ratio_repeated_over_mrow":1.745}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,2048] w4g64[2048,2048]","M":8,"t_mrow_us":15.61,"t_m1_repeated_us":43.55,"ratio_repeated_over_mrow":2.790}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":512}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":1024}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":1536}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":4,"rows_bitwise_equal_to_M1":false,"max_ulp":135,"first_diverging_row":0,"rows_diverging":4,"elems_diverging":893,"elems_total":2048}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":5,"rows_bitwise_equal_to_M1":false,"max_ulp":30366,"first_diverging_row":0,"rows_diverging":5,"elems_diverging":1144,"elems_total":2560}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":8,"rows_bitwise_equal_to_M1":false,"max_ulp":30626,"first_diverging_row":0,"rows_diverging":8,"elems_diverging":1826,"elems_total":4096}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":9,"rows_bitwise_equal_to_M1":false,"max_ulp":30626,"first_diverging_row":0,"rows_diverging":9,"elems_diverging":2033,"elems_total":4608}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":16,"rows_bitwise_equal_to_M1":false,"max_ulp":30631,"first_diverging_row":0,"rows_diverging":16,"elems_diverging":3509,"elems_total":8192}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":32,"rows_bitwise_equal_to_M1":false,"max_ulp":30631,"first_diverging_row":0,"rows_diverging":32,"elems_diverging":6909,"elems_total":16384}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":4,"t_mrow_us":10.50,"t_m1_repeated_us":18.26,"ratio_repeated_over_mrow":1.739}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,2048] w4g64[512,2048]","M":8,"t_mrow_us":10.58,"t_m1_repeated_us":23.28,"ratio_repeated_over_mrow":2.200}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":256}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":512}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":768}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":1024}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":1280}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":2048}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":2304}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":4,"t_mrow_us":10.71,"t_m1_repeated_us":16.58,"ratio_repeated_over_mrow":1.548}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,2048] w4g64[256,2048]","M":8,"t_mrow_us":11.42,"t_m1_repeated_us":19.47,"ratio_repeated_over_mrow":1.705}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":2048}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":6144}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":10240}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":8,"rows_bitwise_equal_to_M1":false,"max_ulp":30517,"first_diverging_row":0,"rows_diverging":8,"elems_diverging":6620,"elems_total":16384}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":9,"rows_bitwise_equal_to_M1":false,"max_ulp":30517,"first_diverging_row":0,"rows_diverging":9,"elems_diverging":7014,"elems_total":18432}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":16,"rows_bitwise_equal_to_M1":false,"max_ulp":30517,"first_diverging_row":0,"rows_diverging":16,"elems_diverging":12394,"elems_total":32768}
+{"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":32,"rows_bitwise_equal_to_M1":false,"max_ulp":30517,"first_diverging_row":0,"rows_diverging":32,"elems_diverging":26647,"elems_total":65536}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":4,"t_mrow_us":11.65,"t_m1_repeated_us":18.46,"ratio_repeated_over_mrow":1.584}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,512] w4g64[2048,512]","M":8,"t_mrow_us":18.17,"t_m1_repeated_us":23.94,"ratio_repeated_over_mrow":1.317}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":248320}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":2,"rows_bitwise_equal_to_M1":false,"max_ulp":16,"first_diverging_row":0,"rows_diverging":2,"elems_diverging":75,"elems_total":496640}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":3,"rows_bitwise_equal_to_M1":false,"max_ulp":16,"first_diverging_row":0,"rows_diverging":3,"elems_diverging":83,"elems_total":744960}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":4,"rows_bitwise_equal_to_M1":false,"max_ulp":30933,"first_diverging_row":0,"rows_diverging":4,"elems_diverging":371677,"elems_total":993280}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":5,"rows_bitwise_equal_to_M1":false,"max_ulp":30933,"first_diverging_row":0,"rows_diverging":5,"elems_diverging":504110,"elems_total":1241600}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":8,"rows_bitwise_equal_to_M1":false,"max_ulp":30933,"first_diverging_row":0,"rows_diverging":8,"elems_diverging":732685,"elems_total":1986560}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":9,"rows_bitwise_equal_to_M1":false,"max_ulp":30933,"first_diverging_row":0,"rows_diverging":9,"elems_diverging":859012,"elems_total":2234880}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":16,"rows_bitwise_equal_to_M1":false,"max_ulp":30933,"first_diverging_row":0,"rows_diverging":16,"elems_diverging":1597500,"elems_total":3973120}
+{"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":32,"rows_bitwise_equal_to_M1":false,"max_ulp":30963,"first_diverging_row":0,"rows_diverging":32,"elems_diverging":3244523,"elems_total":7946240}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":4,"t_mrow_us":798.64,"t_m1_repeated_us":2679.47,"ratio_repeated_over_mrow":3.355}
+{"cost":true,"op":"quantized_matmul","shape":"x[M,2048] w4g64[248320,2048]","M":8,"t_mrow_us":821.29,"t_m1_repeated_us":5423.11,"ratio_repeated_over_mrow":6.603}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":20480}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":36864}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":131072}
+{"cost":true,"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":4,"t_mrow_us":60.02,"t_m1_repeated_us":66.13,"ratio_repeated_over_mrow":1.102}
+{"cost":true,"op":"gather_qmm_up","shape":"x[M,2048] experts[256,512,2048] top8","M":8,"t_mrow_us":153.32,"t_m1_repeated_us":138.38,"ratio_repeated_over_mrow":0.903}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":49152}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":81920}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":131072}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":147456}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":262144}
+{"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":524288}
+{"cost":true,"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":4,"t_mrow_us":89.68,"t_m1_repeated_us":70.88,"ratio_repeated_over_mrow":0.790}
+{"cost":true,"op":"gather_qmm_down","shape":"x[M,8,512] experts[256,2048,512] top8 per-expert-x","M":8,"t_mrow_us":149.99,"t_m1_repeated_us":146.28,"ratio_repeated_over_mrow":0.975}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":5,"rows_bitwise_equal_to_M1":false,"max_ulp":29112,"first_diverging_row":0,"rows_diverging":5,"elems_diverging":8752,"elems_total":20480}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":8,"rows_bitwise_equal_to_M1":false,"max_ulp":29112,"first_diverging_row":0,"rows_diverging":8,"elems_diverging":13933,"elems_total":32768}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":9,"rows_bitwise_equal_to_M1":false,"max_ulp":29531,"first_diverging_row":0,"rows_diverging":9,"elems_diverging":23867,"elems_total":36864}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":16,"rows_bitwise_equal_to_M1":false,"max_ulp":29531,"first_diverging_row":0,"rows_diverging":16,"elems_diverging":42491,"elems_total":65536}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":32,"rows_bitwise_equal_to_M1":false,"max_ulp":29635,"first_diverging_row":0,"rows_diverging":32,"elems_diverging":85163,"elems_total":131072}
+{"cost":true,"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":4,"t_mrow_us":91.42,"t_m1_repeated_us":78.50,"ratio_repeated_over_mrow":0.859}
+{"cost":true,"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=1024","M":8,"t_mrow_us":62.28,"t_m1_repeated_us":135.92,"ratio_repeated_over_mrow":2.183}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":5,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":8,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":9,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":16,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":32,"unsupported":true}
+{"cost":true,"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=1024","M":4,"t_mrow_us":106.45,"t_m1_repeated_us":102.65,"ratio_repeated_over_mrow":0.964}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":20480}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":36864}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":131072}
+{"cost":true,"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":4,"t_mrow_us":107.73,"t_m1_repeated_us":102.68,"ratio_repeated_over_mrow":0.953}
+{"cost":true,"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=1024","M":8,"t_mrow_us":164.60,"t_m1_repeated_us":183.84,"ratio_repeated_over_mrow":1.117}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":5,"rows_bitwise_equal_to_M1":false,"max_ulp":28723,"first_diverging_row":0,"rows_diverging":5,"elems_diverging":8743,"elems_total":20480}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":8,"rows_bitwise_equal_to_M1":false,"max_ulp":28704,"first_diverging_row":0,"rows_diverging":8,"elems_diverging":13966,"elems_total":32768}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":9,"rows_bitwise_equal_to_M1":false,"max_ulp":29185,"first_diverging_row":0,"rows_diverging":9,"elems_diverging":24441,"elems_total":36864}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":16,"rows_bitwise_equal_to_M1":false,"max_ulp":29185,"first_diverging_row":0,"rows_diverging":16,"elems_diverging":43359,"elems_total":65536}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":32,"rows_bitwise_equal_to_M1":false,"max_ulp":29185,"first_diverging_row":0,"rows_diverging":32,"elems_diverging":86402,"elems_total":131072}
+{"cost":true,"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":4,"t_mrow_us":297.83,"t_m1_repeated_us":261.24,"ratio_repeated_over_mrow":0.877}
+{"cost":true,"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=8192","M":8,"t_mrow_us":125.15,"t_m1_repeated_us":490.49,"ratio_repeated_over_mrow":3.919}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":5,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":8,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":9,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":16,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":32,"unsupported":true}
+{"cost":true,"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=8192","M":4,"t_mrow_us":362.76,"t_m1_repeated_us":367.16,"ratio_repeated_over_mrow":1.012}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":20480}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":36864}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":131072}
+{"cost":true,"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":4,"t_mrow_us":363.68,"t_m1_repeated_us":362.33,"ratio_repeated_over_mrow":0.996}
+{"cost":true,"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=8192","M":8,"t_mrow_us":680.42,"t_m1_repeated_us":693.38,"ratio_repeated_over_mrow":1.019}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":5,"rows_bitwise_equal_to_M1":false,"max_ulp":28193,"first_diverging_row":0,"rows_diverging":5,"elems_diverging":8831,"elems_total":20480}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":8,"rows_bitwise_equal_to_M1":false,"max_ulp":28359,"first_diverging_row":0,"rows_diverging":8,"elems_diverging":14146,"elems_total":32768}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":9,"rows_bitwise_equal_to_M1":false,"max_ulp":28819,"first_diverging_row":0,"rows_diverging":9,"elems_diverging":24559,"elems_total":36864}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":16,"rows_bitwise_equal_to_M1":false,"max_ulp":29031,"first_diverging_row":0,"rows_diverging":16,"elems_diverging":43746,"elems_total":65536}
+{"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":32,"rows_bitwise_equal_to_M1":false,"max_ulp":29031,"first_diverging_row":0,"rows_diverging":32,"elems_diverging":87345,"elems_total":131072}
+{"cost":true,"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":4,"t_mrow_us":939.29,"t_m1_repeated_us":1043.39,"ratio_repeated_over_mrow":1.111}
+{"cost":true,"op":"sdpa","shape":"q[1,16,M,256] kv[1,2,N+M,256] N=32768","M":8,"t_mrow_us":343.95,"t_m1_repeated_us":1982.75,"ratio_repeated_over_mrow":5.765}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":5,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":8,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":9,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":16,"unsupported":true}
+{"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":32,"unsupported":true}
+{"cost":true,"op":"paged_sdpa","shape":"q[16,M,256] paged-pool N=32768","M":4,"t_mrow_us":1210.02,"t_m1_repeated_us":1192.43,"ratio_repeated_over_mrow":0.985}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":1,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":4096}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":2,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":8192}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":3,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":12288}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":4,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":16384}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":5,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":20480}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":8,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":32768}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":9,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":36864}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":16,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":65536}
+{"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":32,"rows_bitwise_equal_to_M1":true,"max_ulp":0,"first_diverging_row":null,"rows_diverging":0,"elems_diverging":0,"elems_total":131072}
+{"cost":true,"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":4,"t_mrow_us":1209.74,"t_m1_repeated_us":1193.20,"ratio_repeated_over_mrow":0.986}
+{"cost":true,"op":"paged_sdpa_grouped","shape":"q[16,M,256] paged-pool N=32768","M":8,"t_mrow_us":2419.05,"t_m1_repeated_us":2363.08,"ratio_repeated_over_mrow":0.977}
+
+SUMMARY (= bitwise equal to M=1 rows, X(ulp)@row = first diverging row, '-' not run, 'n/a' unsupported)
+op                         shape                                                      1       2       3       4       5       8       9      16      32
+rms_norm                   x[M,2048] w[2048]                                          =       =       =       =       =       =       =       =       =
+rms_norm_head              x[1,16,M,256] w[256]                                       =       =       =       =       =       =       =       =       =
+softmax_experts            x[M,256] precise                                           =       =       =       =       =       =       =       =       =
+topk_expert_indices(u32)   softmax+argpartition x[M,256] k=8                          =       =       =       =       =       =       =       =       =
+rope                       q[1,16,M,256] dims=64 offset=4096+r                        =       =       =       =       =       =       =       =       =
+rope                       q[1,16,M,256] dims=256 offset=4096+r                       =       =       =       =       =       =       =       =       =
+quantized_matmul           x[M,2048] w4g64[2048,2048]                                 =    X1@0    X1@0 X30657@0 X30714@0 X30714@0 X30714@0 X30795@0 X30795@0
+quantized_matmul           x[M,2048] w4g64[512,2048]                                  =       =       =  X135@0 X30366@0 X30626@0 X30626@0 X30631@0 X30631@0
+quantized_matmul           x[M,2048] w4g64[256,2048]                                  =       =       =       =       =       =       =       =       =
+quantized_matmul           x[M,512] w4g64[2048,512]                                   =       =       =       =       = X30517@0 X30517@0 X30517@0 X30517@0
+quantized_matmul           x[M,2048] w4g64[248320,2048]                               =   X16@0   X16@0 X30933@0 X30933@0 X30933@0 X30933@0 X30933@0 X30963@0
+gather_qmm_up              x[M,2048] experts[256,512,2048] top8                       =       =       =       =       =       =       =       =       =
+gather_qmm_down            x[M,8,512] experts[256,2048,512] top8 per-expert-x         =       =       =       =       =       =       =       =       =
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=1024                       =       =       =       = X29112@0 X29112@0 X29531@0 X29531@0 X29635@0
+paged_sdpa                 q[16,M,256] paged-pool N=1024                              =       =       =       =     n/a     n/a     n/a     n/a     n/a
+paged_sdpa_grouped         q[16,M,256] paged-pool N=1024                              =       =       =       =       =       =       =       =       =
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=8192                       =       =       =       = X28723@0 X28704@0 X29185@0 X29185@0 X29185@0
+paged_sdpa                 q[16,M,256] paged-pool N=8192                              =       =       =       =     n/a     n/a     n/a     n/a     n/a
+paged_sdpa_grouped         q[16,M,256] paged-pool N=8192                              =       =       =       =       =       =       =       =       =
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=32768                      =       =       =       = X28193@0 X28359@0 X28819@0 X29031@0 X29031@0
+paged_sdpa                 q[16,M,256] paged-pool N=32768                             =       =       =       =     n/a     n/a     n/a     n/a     n/a
+paged_sdpa_grouped         q[16,M,256] paged-pool N=32768                             =       =       =       =       =       =       =       =       =
+
+COST (us per op instance, chained): M-row call vs M repeated M=1 calls
+op                         shape                                                  M      M-row    M x M=1   ratio
+rms_norm                   x[M,2048] w[2048]                                      4       12.4       17.9    1.44
+rms_norm                   x[M,2048] w[2048]                                      8       11.9       16.7    1.41
+rms_norm_head              x[1,16,M,256] w[256]                                   4       22.4       30.5    1.36
+rms_norm_head              x[1,16,M,256] w[256]                                   8       24.4       45.8    1.88
+softmax_experts            x[M,256] precise                                       4        9.4       13.2    1.41
+softmax_experts            x[M,256] precise                                       8        9.2       13.3    1.45
+topk_expert_indices(u32)   softmax+argpartition x[M,256] k=8                      4       12.4       16.0    1.28
+topk_expert_indices(u32)   softmax+argpartition x[M,256] k=8                      8       11.9       29.0    2.44
+rope                       q[1,16,M,256] dims=64 offset=4096+r                    4       14.7       19.3    1.31
+rope                       q[1,16,M,256] dims=64 offset=4096+r                    8       15.1       34.0    2.25
+rope                       q[1,16,M,256] dims=256 offset=4096+r                   4       11.9       16.0    1.34
+rope                       q[1,16,M,256] dims=256 offset=4096+r                   8       12.3       29.4    2.39
+quantized_matmul           x[M,2048] w4g64[2048,2048]                             4       15.4       27.0    1.75
+quantized_matmul           x[M,2048] w4g64[2048,2048]                             8       15.6       43.5    2.79
+quantized_matmul           x[M,2048] w4g64[512,2048]                              4       10.5       18.3    1.74
+quantized_matmul           x[M,2048] w4g64[512,2048]                              8       10.6       23.3    2.20
+quantized_matmul           x[M,2048] w4g64[256,2048]                              4       10.7       16.6    1.55
+quantized_matmul           x[M,2048] w4g64[256,2048]                              8       11.4       19.5    1.71
+quantized_matmul           x[M,512] w4g64[2048,512]                               4       11.7       18.5    1.58
+quantized_matmul           x[M,512] w4g64[2048,512]                               8       18.2       23.9    1.32
+quantized_matmul           x[M,2048] w4g64[248320,2048]                           4      798.6     2679.5    3.36
+quantized_matmul           x[M,2048] w4g64[248320,2048]                           8      821.3     5423.1    6.60
+gather_qmm_up              x[M,2048] experts[256,512,2048] top8                   4       60.0       66.1    1.10
+gather_qmm_up              x[M,2048] experts[256,512,2048] top8                   8      153.3      138.4    0.90
+gather_qmm_down            x[M,8,512] experts[256,2048,512] top8 per-expert-x     4       89.7       70.9    0.79
+gather_qmm_down            x[M,8,512] experts[256,2048,512] top8 per-expert-x     8      150.0      146.3    0.98
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=1024                   4       91.4       78.5    0.86
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=1024                   8       62.3      135.9    2.18
+paged_sdpa                 q[16,M,256] paged-pool N=1024                          4      106.4      102.7    0.96
+paged_sdpa_grouped         q[16,M,256] paged-pool N=1024                          4      107.7      102.7    0.95
+paged_sdpa_grouped         q[16,M,256] paged-pool N=1024                          8      164.6      183.8    1.12
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=8192                   4      297.8      261.2    0.88
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=8192                   8      125.1      490.5    3.92
+paged_sdpa                 q[16,M,256] paged-pool N=8192                          4      362.8      367.2    1.01
+paged_sdpa_grouped         q[16,M,256] paged-pool N=8192                          4      363.7      362.3    1.00
+paged_sdpa_grouped         q[16,M,256] paged-pool N=8192                          8      680.4      693.4    1.02
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=32768                  4      939.3     1043.4    1.11
+sdpa                       q[1,16,M,256] kv[1,2,N+M,256] N=32768                  8      343.9     1982.8    5.76
+paged_sdpa                 q[16,M,256] paged-pool N=32768                         4     1210.0     1192.4    0.99
+paged_sdpa_grouped         q[16,M,256] paged-pool N=32768                         4     1209.7     1193.2    0.99
+paged_sdpa_grouped         q[16,M,256] paged-pool N=32768                         8     2419.0     2363.1    0.98
