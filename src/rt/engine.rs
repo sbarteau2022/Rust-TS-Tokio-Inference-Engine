@@ -382,6 +382,10 @@ pub struct Engine {
     completions: Arc<Completions>,
     abandoned: Mutex<Vec<Abandoned>>,
     caps: abi::rt_engine_caps,
+    /// Bytes per element of the pool's pages and snapshots (2 = bfloat16, 4 = f32). `caps.*_bytes` count
+    /// bytes of the pool dtype, while `read_page`/`write_page` use one f32 per element (B1: derived from the
+    /// KV slot layout, since the caps do not carry the dtype).
+    elem_bytes: u64,
     vocab_size: u32,
     /// Descriptor (layers array, manifest CString) the engine was created
     /// from. Boxed so its address is stable; kept for the engine's lifetime
@@ -457,6 +461,7 @@ impl Engine {
             completions,
             abandoned: Mutex::new(Vec::new()),
             caps: abi::rt_engine_caps::default(),
+            elem_bytes: 4,
             vocab_size: model.vocab_size,
             _model: raw_model,
         };
@@ -466,6 +471,12 @@ impl Engine {
         let status = unsafe { abi::rt_engine_describe(engine.ptr.as_ptr(), &mut caps, &mut err) };
         check(status, &err)?;
         engine.caps = caps;
+        let slot_floats: u64 = engine
+            .kv_slots()?
+            .iter()
+            .map(|d| 2 * u64::from(caps.page_tokens) * u64::from(d.kv_heads) * u64::from(d.head_dim))
+            .sum();
+        engine.elem_bytes = if slot_floats > 0 && caps.page_bytes == 2 * slot_floats { 2 } else { 4 };
         Ok(engine)
     }
 
@@ -792,12 +803,14 @@ impl Engine {
         Ok(out)
     }
 
-    fn page_floats(&self) -> usize {
-        (self.caps.page_bytes / 4) as usize
+    /// Elements (one f32 each at the `read_page`/`write_page` boundary) in one page.
+    pub fn page_floats(&self) -> usize {
+        (self.caps.page_bytes / self.elem_bytes) as usize
     }
 
-    fn snapshot_floats(&self) -> usize {
-        (self.caps.snapshot_bytes / 4) as usize
+    /// Elements in one recurrent snapshot (same element width as the pages).
+    pub fn snapshot_floats(&self) -> usize {
+        (self.caps.snapshot_bytes / self.elem_bytes) as usize
     }
 
     /// Copy one unpinned page out (engine float layout, `caps.page_bytes`).
@@ -810,7 +823,7 @@ impl Engine {
         Ok(out)
     }
 
-    /// Overwrite one unpinned page. `data.len()` must equal `caps.page_bytes / 4`.
+    /// Overwrite one unpinned page. `data.len()` must equal [`page_floats`](Self::page_floats).
     pub fn write_page(&self, page: abi::rt_page_ref, data: &[f32]) -> Result<(), EngineError> {
         let mut err = abi::rt_error::default();
         // SAFETY: `data` is a valid slice of `len` floats; live engine.
@@ -829,7 +842,7 @@ impl Engine {
         Ok(out)
     }
 
-    /// Overwrite one unpinned snapshot. `data.len()` must equal `caps.snapshot_bytes / 4`.
+    /// Overwrite one unpinned snapshot. `data.len()` must equal [`snapshot_floats`](Self::snapshot_floats).
     pub fn write_snapshot(&self, snap: abi::rt_snapshot_ref, data: &[f32]) -> Result<(), EngineError> {
         let mut err = abi::rt_error::default();
         // SAFETY: `data` is a valid slice of `len` floats; live engine.

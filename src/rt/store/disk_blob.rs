@@ -172,6 +172,25 @@ impl Verifiable for StateTable<'_> {
     }
 }
 
+/// SHA-256 of `bytes` as a [`Digest`]. On macOS this calls CommonCrypto (hardware SHA-2, about 5x the
+/// throughput of the `sha2` crate's software path measured on this machine: 0.39 GB/s per core), otherwise
+/// the `sha2` crate. Output is identical (standard SHA-256); see `fast_sha256_matches_sha2`.
+pub fn sha256_digest(bytes: &[u8]) -> Digest {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn CC_SHA256(data: *const std::ffi::c_void, len: u32, md: *mut u8) -> *mut u8;
+        }
+        if bytes.len() <= u32::MAX as usize {
+            let mut out = [0u8; 32];
+            // SAFETY: `bytes` is valid for `len` bytes; `out` has the 32 bytes CC_SHA256 writes.
+            unsafe { CC_SHA256(bytes.as_ptr().cast(), bytes.len() as u32, out.as_mut_ptr()) };
+            return Digest::from_bytes(&out);
+        }
+    }
+    Digest::sha256(bytes)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecodedBlockBlob {
     pub hash: BlockHash,
@@ -226,7 +245,7 @@ pub fn encode_block_blob(
         return Err("block tokens must be exactly one page".into());
     }
     let page_bytes = f32_bytes(&rec.page);
-    let page_digest = Digest::sha256(&page_bytes);
+    let page_digest = sha256_digest(&page_bytes);
     let receipt = disk_block_receipt(
         &cfg.model_digest,
         layout,
@@ -296,6 +315,9 @@ pub fn encode_block_blob(
 }
 
 pub fn decode_block_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> Result<DecodedBlockBlob, String> {
+    if bytes.len() < 16 {
+        return Err("truncated RTKV file (shorter than a FlatBuffer header)".into());
+    }
     if !flatbuffers::buffer_has_identifier(bytes, BLOCK_FILE_ID, false) {
         return Err("missing RTKV FlatBuffer identifier".into());
     }
@@ -369,7 +391,7 @@ pub fn decode_block_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> R
     if page_bytes.len() as u64 != cfg.page_floats * 4 {
         return Err("page_f32_le size mismatch".into());
     }
-    let page_digest = Digest::sha256(page_bytes);
+    let page_digest = sha256_digest(page_bytes);
     if page_digest.as_str().as_bytes() != get_bytes(VT_B_PAGE_DIGEST, "page_digest")? {
         return Err("page_digest mismatch".into());
     }
@@ -405,7 +427,7 @@ pub fn encode_state_blob(rec: &StateRecord, cfg: &KvTierConfig, layout: &Digest)
         return Err(format!("state has {} floats, snapshot needs {}", rec.state.len(), cfg.snapshot_floats));
     }
     let state_bytes = f32_bytes(&rec.state);
-    let state_digest = Digest::sha256(&state_bytes);
+    let state_digest = sha256_digest(&state_bytes);
     let mut b = FlatBufferBuilder::with_capacity(state_bytes.len() + 256);
     let md = b.create_vector(cfg.model_digest.as_str().as_bytes());
     let ld = b.create_vector(layout.as_str().as_bytes());
@@ -426,6 +448,9 @@ pub fn encode_state_blob(rec: &StateRecord, cfg: &KvTierConfig, layout: &Digest)
 }
 
 pub fn decode_state_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> Result<(BlockHash, Vec<f32>, Digest), String> {
+    if bytes.len() < 16 {
+        return Err("truncated RTST file (shorter than a FlatBuffer header)".into());
+    }
     if !flatbuffers::buffer_has_identifier(bytes, STATE_FILE_ID, false) {
         return Err("missing RTST FlatBuffer identifier".into());
     }
@@ -459,7 +484,7 @@ pub fn decode_state_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> R
     if state_bytes.len() as u64 != cfg.snapshot_floats * 4 {
         return Err("state_f32_le size mismatch".into());
     }
-    let digest = Digest::sha256(state_bytes);
+    let digest = sha256_digest(state_bytes);
     if digest.as_str().as_bytes() != get_bytes(VT_S_STATE_DIGEST, "state_digest")? {
         return Err("state_digest mismatch".into());
     }
@@ -579,6 +604,14 @@ mod tests {
             slots: vec![s0, s1],
             position_contract: "rope".into(),
             tppe_digest: None,
+        }
+    }
+
+    #[test]
+    fn fast_sha256_matches_sha2() {
+        for len in [0usize, 1, 55, 56, 63, 64, 65, 1000, 655_360] {
+            let data: Vec<u8> = (0..len).map(|i| (i.wrapping_mul(31) ^ (i >> 3)) as u8).collect();
+            assert_eq!(sha256_digest(&data), Digest::sha256(&data), "len {len}");
         }
     }
 

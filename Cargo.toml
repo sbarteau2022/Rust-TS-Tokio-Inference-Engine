@@ -63,3 +63,7 @@ required-features = ["rt-mlx"]
 [[example]]
 name = "rt_s1_gates"
 required-features = ["rt-mlx"]
+
+[[example]]
+name = "rt_b1_gates"
+required-features = ["rt-mlx", "rt-stores"]
