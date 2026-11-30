@@ -2065,6 +2065,202 @@ mod tests {
         assert_eq!(rows[1].seq_id, 2);
         assert_eq!(rows[1].query_len, 5);
     }
+
+    // ---- B4 replay (gate R; amendment A1) --------------------------------
+    // Cost model calibrated to measured engine numbers (owner-supplied), integer
+    // microseconds. Decode: 12.4 ms at 8k context, 14.9 ms at 32k, linear between
+    // and extrapolated outside. Prefill: 2048-token chunk 1.29 s at context 0 and
+    // 2.13 s at context 30k, i.e. 630 us/token rising linearly by 410 us per 30k.
+    const DEC_US_8K: i64 = 12_400;
+    const DEC_US_32K: i64 = 14_900;
+    const PF_TOKEN_US: i64 = 630;
+    const PF_TOKEN_CTX_US: i64 = 410;
+
+    fn dec_step_us(ctx: i64) -> i64 {
+        DEC_US_8K + (ctx - 8_192) * (DEC_US_32K - DEC_US_8K) / (32_768 - 8_192)
+    }
+
+    fn pf_token_us(ctx: i64) -> i64 {
+        PF_TOKEN_US + ctx.max(0) * PF_TOKEN_CTX_US / 30_000
+    }
+
+    /// Step time: one batched decode step (at the longest decode context), plus each
+    /// prefill chunk at its own context. Assumption: a decode batch costs one decode
+    /// step, because the measured decode number is per step.
+    fn plan_cost_us(plan: &StepPlan) -> i64 {
+        let mut dec = 0i64;
+        let mut pf = 0i64;
+        for s in plan.seqs() {
+            let ctx = i64::from(s.context_len);
+            if s.query_len == 1 {
+                dec = dec.max(dec_step_us(ctx));
+            } else {
+                pf += i64::from(s.query_len) * pf_token_us(ctx);
+            }
+        }
+        dec + pf
+    }
+
+    struct Job {
+        id: u64,
+        arrival_us: i64,
+        prompt: Vec<u32>,
+        max_new: u32,
+    }
+
+    /// 96 requests: prompt classes 512 / 2k / 8k / 32k (40 / 30 / 20 / 10 %),
+    /// outputs 16..=255 tokens, and a quarter of them start with one shared
+    /// 1024-token prefix. Arrivals are spaced so that the offered load is
+    /// `load_pct` percent of serial capacity, where capacity is 1 / mean serial
+    /// service time (prefill at context 0 plus decode steps at 8k).
+    fn replay_jobs(load_pct: i64) -> Vec<Job> {
+        fn lcg(st: &mut u64) -> u64 {
+            *st = st.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            *st >> 33
+        }
+        let mut st = 0x5EED_B4u64;
+        let prefix: Vec<u32> = (0..1024u32).map(|i| i % 499 + 1).collect();
+        let mut raw: Vec<(u64, Vec<u32>, u32)> = Vec::new();
+        for id in 1..=96u64 {
+            let class = match lcg(&mut st) % 100 {
+                0..=39 => 512usize,
+                40..=69 => 2_048,
+                70..=89 => 8_192,
+                _ => 32_768,
+            };
+            let shared = lcg(&mut st) % 4 == 0;
+            let max_new = 16 + (lcg(&mut st) % 240) as u32;
+            let mut prompt: Vec<u32> = if shared { prefix.clone() } else { Vec::new() };
+            prompt.extend((0..class).map(|_| (lcg(&mut st) % 499) as u32 + 1));
+            raw.push((id, prompt, max_new));
+        }
+        let total: i64 = raw
+            .iter()
+            .map(|(_, p, m)| p.len() as i64 * PF_TOKEN_US + i64::from(*m) * DEC_US_8K)
+            .sum();
+        let mean_service = total / raw.len() as i64;
+        let gap = mean_service * 100 / load_pct;
+        raw.into_iter()
+            .enumerate()
+            .map(|(i, (id, prompt, max_new))| Job { id, arrival_us: i as i64 * gap, prompt, max_new })
+            .collect()
+    }
+
+    struct Replay {
+        p99_tbt_us: i64,
+        p99_ttft_us: i64,
+        prefix_hit_tokens: u64,
+        preemptions: u64,
+        digest: u64,
+    }
+
+    fn p99(v: &mut [i64]) -> i64 {
+        if v.is_empty() {
+            return 0;
+        }
+        v.sort_unstable();
+        v[(v.len() * 99).div_ceil(100) - 1]
+    }
+
+    /// Runs the replay at `load_pct` with `setup` applied to the core (the flag
+    /// under test). The schedule digest folds every plan's SHA-256 digest in order.
+    fn run_policy(load_pct: i64, setup: impl FnOnce(&mut SchedulerCore)) -> Replay {
+        let jobs = replay_jobs(load_pct);
+        let arrival: BTreeMap<u64, i64> = jobs.iter().map(|j| (j.id, j.arrival_us)).collect();
+        let prompt_len: BTreeMap<u64, i64> = jobs.iter().map(|j| (j.id, j.prompt.len() as i64)).collect();
+        let cfg = SchedulerConfig {
+            page_tokens: 16,
+            page_count: 32_768,
+            // Align-mode boundary states need room: 64 starved the cache (zero hits).
+            snapshot_count: 4_096,
+            vocab_size: 512,
+            has_recurrent: true,
+            mode: Mode::Deterministic,
+            max_running: 8,
+            max_seqs_per_step: 16,
+            token_budget: 512,
+            prefill_chunk: 256,
+            prefix_cache: true,
+        };
+        let mut c = core(cfg);
+        setup(&mut c);
+        let mut gen: BTreeMap<u64, i64> = BTreeMap::new();
+        let mut last_at: BTreeMap<u64, i64> = BTreeMap::new();
+        let mut tbt = Vec::new();
+        let mut ttft = Vec::new();
+        let mut acc: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut clock = 0i64;
+        let mut next = 0usize;
+        loop {
+            while next < jobs.len() && jobs[next].arrival_us <= clock {
+                let j = &jobs[next];
+                c.submit(req(j.id, j.prompt.clone(), j.max_new)).unwrap();
+                next += 1;
+            }
+            let Some(plan) = c.next_step().unwrap() else {
+                if next < jobs.len() {
+                    clock = clock.max(jobs[next].arrival_us);
+                    continue;
+                }
+                break;
+            };
+            clock += plan_cost_us(&plan);
+            for b in digest(&plan) {
+                acc = (acc ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            let results = fake(&plan);
+            for s in plan.seqs() {
+                let id = s.seq_id;
+                let known = prompt_len[&id] + gen.get(&id).copied().unwrap_or(0);
+                let end = i64::from(s.context_len) + i64::from(s.query_len);
+                if end == known {
+                    *gen.entry(id).or_insert(0) += 1;
+                    match last_at.insert(id, clock) {
+                        None => ttft.push(clock - arrival[&id]),
+                        Some(prev) => tbt.push(clock - prev),
+                    }
+                }
+            }
+            c.complete_step(plan.plan_id(), &results).unwrap();
+        }
+        c.check_conservation().unwrap();
+        let st = c.stats();
+        assert_eq!(st.finished, jobs.len() as u64, "every request finishes");
+        Replay {
+            p99_tbt_us: p99(&mut tbt),
+            p99_ttft_us: p99(&mut ttft),
+            prefix_hit_tokens: st.prefix_hit_tokens,
+            preemptions: st.preemptions,
+            digest: acc,
+        }
+    }
+
+    fn print_replay(load: i64, name: &str, r: &Replay) {
+        println!(
+            "B4-REPLAY load={load} policy={name} p99_tbt_ms={} p99_ttft_ms={} prefix_hit_tokens={} preemptions={} schedule_digest={:016x}",
+            r.p99_tbt_us / 1000,
+            r.p99_ttft_us / 1000,
+            r.prefix_hit_tokens,
+            r.preemptions,
+            r.digest
+        );
+    }
+
+    #[test]
+    fn b4_replay_runs_and_prints() {
+        for load in [50i64, 80] {
+            let base = run_policy(load, |_| {});
+            print_replay(load, "baseline", &base);
+        }
+    }
+
+    #[test]
+    fn b4_replay_is_deterministic() {
+        let a = run_policy(80, |_| {});
+        let b = run_policy(80, |_| {});
+        assert_eq!(a.digest, b.digest);
+        assert_eq!((a.p99_tbt_us, a.p99_ttft_us, a.prefix_hit_tokens), (b.p99_tbt_us, b.p99_ttft_us, b.prefix_hit_tokens));
+    }
 }
 
 /// Gates 2-4 of docs/RT_SCHEDULER_DESIGN.md against the reference engine.
