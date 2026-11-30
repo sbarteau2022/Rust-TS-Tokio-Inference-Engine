@@ -7,6 +7,7 @@
 #include "rt_sampling.h"
 
 #include <mlx/mlx.h>
+#include <mlx/primitives.h>
 
 #include <algorithm>
 #include <chrono>
@@ -32,7 +33,7 @@ namespace mx = mlx::core;
 
 // Profile only: number of unevaluated primitive nodes reachable from `outs`
 // (an upper bound on GPU dispatches for the step; fused/no-op primitives inflate it).
-static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs) {
+static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs, std::unordered_map<std::string, size_t>* hist = nullptr) {
     std::unordered_set<std::uintptr_t> seen;
     std::vector<mx::array> stack(outs.begin(), outs.end());
     size_t n = 0;
@@ -42,6 +43,18 @@ static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs) {
         if (!seen.insert(a.id()).second) continue;
         if (a.is_available() || !a.has_primitive()) continue;
         ++n;
+        if (hist) {
+            std::string nm = a.primitive().name();
+            if (nm == "AsType" || nm == "Slice" || nm == "Reshape" || nm == "Sigmoid") {
+                std::string d = "[";
+                if (!a.inputs().empty()) {
+                    for (int v : a.inputs()[0].shape()) d += std::to_string(v) + "x";
+                    d += "," + std::to_string(int(a.inputs()[0].dtype().val())) + ">" + std::to_string(int(a.dtype().val()));
+                }
+                nm += d + "]";
+            }
+            ++(*hist)[nm];
+        }
         for (const auto& in : a.inputs()) stack.push_back(in);
     }
     return n;
@@ -532,13 +545,67 @@ private:
     }
 
     // gather_qmm over experts; idx [..., k] selects rows of the stacked weights.
-    mx::array switch_linear(const mx::array& x, const mx::array& idx, const QLinear& q, bool sorted) const {
-        return mx::gather_qmm(x, q.weight, q.scales, q.biases, std::nullopt, idx, true, q.group, q.bits, "affine", {},
-                              sorted, *s_);
+    // `lhs` (optional) are explicit lhs indices; passing them replaces the Arange + Broadcast nodes MLX adds to every
+    // gather_qmm call when they are omitted.
+    mx::array switch_linear(const mx::array& x, const mx::array& idx, const QLinear& q, bool sorted,
+                            const std::optional<mx::array>& lhs = std::nullopt) const {
+        return mx::gather_qmm(x, q.weight, q.scales, q.biases, lhs, idx, true, q.group, q.bits, "affine", {}, sorted,
+                              *s_);
+    }
+
+    // Cached evaluated constants: zeros(shape) or iota over the last axis broadcast to `shape` (uint32).
+    const mx::array& index_const(const mx::Shape& shape, bool iota) const {
+        std::string key = iota ? "i" : "z";
+        for (int d : shape) key += ":" + std::to_string(d);
+        auto it = index_consts_.find(key);
+        if (it == index_consts_.end()) {
+            std::vector<uint32_t> v;
+            size_t n = 1;
+            for (int d : shape) n *= size_t(d);
+            v.assign(n, 0);
+            if (iota) {
+                const size_t last = size_t(shape.back());
+                for (size_t i = 0; i < n; ++i) v[i] = uint32_t(i % last);
+            }
+            mx::array a(v.data(), shape, mx::uint32);
+            mx::eval(a);
+            it = index_consts_.emplace(key, std::move(a)).first;
+        }
+        return it->second;
+    }
+    mutable std::unordered_map<std::string, mx::array> index_consts_;
+
+    // L == 1 MoE + SwitchGLU on x [1, 1, H] with no flatten/expand/squeeze view nodes (value-identical to the general
+    // path below: same kernels, same operand order, same reduction axis).
+    mx::array moe_decode(const mx::array& x, const LayerWeights& lw, const mx::array* resid = nullptr) const {
+        const int H = hidden_, E = int(cfg_.moe_experts), k = int(cfg_.moe_top_k);
+        auto gates = mx::softmax(linear(x, lw.gate), -1, true, *s_);                         // [1,1,E]
+        auto inds = mx::slice(mx::argpartition(gates, E - k, -1, *s_), {0, 0, E - k}, {1, 1, E}, *s_);  // [1,1,k]
+        auto scores = mx::take_along_axis(gates, inds, -1, *s_);                              // [1,1,k]
+        if (cfg_.moe_norm_topk_prob) scores = c_div_({scores, mx::sum(scores, -1, true, *s_)})[0];
+        const std::optional<mx::array> lhs_x = index_const(inds.shape(), false);
+        const std::optional<mx::array> lhs_a = index_const(inds.shape(), true);
+        auto up = switch_linear(x, inds, lw.switch_up_proj, false, lhs_x);                    // [1,1,k,1,I]
+        auto gate = switch_linear(x, inds, lw.switch_gate_proj, false, lhs_x);
+        auto y = switch_linear(swiglu(gate, up), inds, lw.switch_down_proj, false, lhs_a);    // [1,1,k,1,H]
+        y = c_moe_comb_({y, scores})[0];
+        y = mx::sum(y, std::vector<int>{2, 3}, false, *s_);                                   // [1,1,H]
+        if (lw.shared_gate_proj) {
+            auto sh = linear(swiglu(linear(x, *lw.shared_gate_proj), linear(x, *lw.shared_up_proj)),
+                             *lw.shared_down_proj);
+            auto g = linear(x, *lw.shared_expert_gate);
+            // residual + (routed + sigmoid(g) * shared) as one fused elementwise op; every intermediate stays in
+            // bf16 exactly as in the three separate ops (sig_mul, add, residual add).
+            if (resid) return c_moe_tail_({sh, g, y, *resid})[0];
+            return mx::add(y, sig_mul(sh, g), *s_);
+        }
+        (void)H;
+        return resid ? mx::add(*resid, y, *s_) : y;
     }
 
     // Model-agnostic MoE + SwitchGLU (sort when >= 64 selections). x [1, L, H].
     mx::array moe(const mx::array& x, const LayerWeights& lw) const {
+        if (x.shape(1) == 1 && !std::getenv("RT_MOE_GENERAL")) return moe_decode(x, lw);
         const int L = x.shape(1), H = hidden_, E = int(cfg_.moe_experts), k = int(cfg_.moe_top_k);
         auto flat = mx::reshape(x, {L, H}, *s_);
         auto gates = mx::softmax(linear(flat, lw.gate), -1, true, *s_);
@@ -600,7 +667,10 @@ private:
             q = rms(q, *lw.q_norm);
             k = rms(k, *lw.k_norm);
         }
-        q = mx::transpose(q, {0, 2, 1, 3}, *s_);
+        // Paged single-token decode: with L == 1 the head-major view [Hq, 1, D] is a plain reshape of [1, 1, Hq, D]
+        // (same element order as transpose + reshape), so q goes to rope and the paged kernel without extra views.
+        const bool paged_dec = (L == 1) && !(foscar_slot && block_table_u32) && kv_pool && block_table_u32;
+        q = paged_dec ? mx::reshape(q, {Hq, 1, D}, *s_) : mx::transpose(q, {0, 2, 1, 3}, *s_);
         k = mx::transpose(k, {0, 2, 1, 3}, *s_);
         v = mx::transpose(v, {0, 2, 1, 3}, *s_);
         q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, int(ctx), std::nullopt, *s_);
@@ -635,13 +705,14 @@ private:
             const auto sel = rt::paged_sdpa_select(arch_, int(ctx) + L, Hq, Hkv, L, D);
             const rt::PagedKvView view{kv_pool, block_table_u32, ctx, layout_.page_tokens,
                                        uint32_t(layout_.page_floats()), uint32_t(kv_base)};
-            auto qr = mx::reshape(q, {Hq, L, D}, *s_);
+            auto qr = paged_dec ? q : mx::reshape(q, {Hq, L, D}, *s_);
             auto kr = mx::reshape(k, {Hkv, L, D}, *s_);
             auto vr = mx::reshape(v, {Hkv, L, D}, *s_);
             auto o = sel.kind != rt::PagedSdpaSelect::kUnsupported
                          ? rt::paged_sdpa(qr, kr, vr, view, Ld.attn_scale, sel, *s_)
                          : rt::paged_sdpa_grouped(qr, kr, vr, view, Ld.attn_scale, arch_, *s_);
-            y = mx::reshape(mx::transpose(mx::reshape(o, {1, Hq, L, D}, *s_), {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
+            y = paged_dec ? mx::reshape(o, {1, 1, Hq * D}, *s_)
+                          : mx::reshape(mx::transpose(mx::reshape(o, {1, Hq, L, D}, *s_), {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
         } else {
             auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
             auto vals = past_v ? mx::concatenate({*past_v, v}, 2, *s_) : v;
@@ -670,7 +741,7 @@ private:
                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
         const int kd = Hk * Dk, cd = 2 * kd + Hv * Dv;
         auto qkv = linear(x, *lw.in_proj_qkv);
-        auto z = mx::reshape(linear(x, *lw.in_proj_z), {1, L, Hv, Dv}, *s_);
+        auto z = linear(x, *lw.in_proj_z);  // [1, L, Hv*Dv]; the gated norm output is reshaped to match (one view node)
         auto b = linear(x, *lw.in_proj_b);
         auto a = linear(x, *lw.in_proj_a);
         auto conv_in = mx::concatenate({conv, qkv}, 1, *s_);
@@ -680,14 +751,14 @@ private:
         auto q = mx::reshape(parts[0], {1, L, Hk, Dk}, *s_);
         auto k = mx::reshape(parts[1], {1, L, Hk, Dk}, *s_);
         auto v = mx::reshape(parts[2], {1, L, Hv, Dv}, *s_);
-        q = mx::multiply(*gd_q_scale_, mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *s_);
-        k = mx::multiply(*gd_inv_scale_, mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *s_);
+        q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
+        k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
         auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
         if (replay) *replay = GdnReplay{conv_in, state, q, k, v, gb[0], gb[1]};
         auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
         state = res[1];
-        auto o = swiglu(z, rms(res[0], *lw.gd_norm));
-        return linear(mx::reshape(o, {1, L, Hv * Dv}, *s_), *lw.out_proj);
+        auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
+        return linear(o, *lw.out_proj);
     }
 
     // ---- one sequence ----------------------------------------------------
@@ -850,7 +921,8 @@ private:
                 st_out.push_back({li, conv, state, std::move(rep)});
             }
             x = mx::add(x, r, *s_);
-            x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
+            if (L == 1 && !std::getenv("RT_MOE_GENERAL")) x = moe_decode(rms(x, lw.post_attn_norm), lw, &x);
+            else x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
         }
         const int verify_rows = int(1 + D_draft);
         auto last = mx::slice(rms(x, w_->final_norm), {0, int(Q_len) - 1, 0}, {1, int(L), hidden_}, *s_);
@@ -870,7 +942,17 @@ private:
         const auto t_built = clk::now();
         timespec cnt0{}, cnt1{};
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt0);
-        const size_t graph_nodes = profile_ ? rt_count_graph_nodes(outs) : 0;
+        std::unordered_map<std::string, size_t> node_hist;
+        const bool want_hist = profile_ && std::getenv("RT_MLX_PROFILE_NODES") != nullptr;
+        const size_t graph_nodes = profile_ ? rt_count_graph_nodes(outs, want_hist ? &node_hist : nullptr) : 0;
+        if (want_hist) {
+            std::vector<std::pair<size_t, std::string>> v;
+            for (auto& [k2, c] : node_hist) v.emplace_back(c, k2);
+            std::sort(v.rbegin(), v.rend());
+            std::fprintf(stderr, "RT_NODES ctx=%u L=%u total=%zu", ctx, L, graph_nodes);
+            for (auto& [c, k2] : v) std::fprintf(stderr, " %s=%zu", k2.c_str(), c);
+            std::fprintf(stderr, "\n");
+        }
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt1);
         const double count_cpu_ms = (cnt1.tv_sec - cnt0.tv_sec) * 1e3 + (cnt1.tv_nsec - cnt0.tv_nsec) / 1e6;
         mx::eval(outs);
@@ -1171,6 +1253,27 @@ private:
                 return {mx::multiply(in[0], mx::sigmoid(in[1], s), s)};
             },
             true);
+        c_moe_tail_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                auto t = mx::multiply(in[0], mx::sigmoid(in[1], s), s);
+                return {mx::add(in[3], mx::add(in[2], t, s), s)};
+            },
+            true);
+        c_div_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::divide(in[0], in[1], s)};
+            },
+            true);
+        c_moe_comb_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::multiply(in[0], mx::expand_dims(in[1], std::vector<int>{-1, -2}, s), s)};
+            },
+            false);
+        c_scale_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::multiply(in[1], in[0], s)};
+            },
+            true);
         c_gd_gates_ = mx::compile(
             [s, zero](const std::vector<mx::array>& in) -> std::vector<mx::array> {
                 // in: [a (bf16), b (bf16), dt_bias (f32), A_log (f32)]
@@ -1394,7 +1497,7 @@ private:
     }
 
     using CompiledFn = std::function<std::vector<mx::array>(const std::vector<mx::array>&)>;
-    CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_;
+    CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_, c_scale_, c_div_, c_moe_comb_, c_moe_tail_;
     mx::fast::CustomKernelFunction c_kv_pack_int4_, c_foscar_qdot_splitk_, c_foscar_reduce_;
     mutable std::vector<FoscarSlot> foscar_kv_;
     mutable bool foscar_ready_ = false;

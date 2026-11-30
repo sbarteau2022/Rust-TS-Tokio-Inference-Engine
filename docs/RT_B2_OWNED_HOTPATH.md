@@ -28,3 +28,18 @@ H-C1 required writeback_ms <= 0.3 ms per decode step. Measured 0.48-0.50 ms (8k 
 
 ## Not claimed
 Pools are MLX-allocated arrays kept resident by the C++ owners, not separately created MTLBuffers; no residency-set claim. Absolute step_ms differs between sessions (machine state); only paired arms are comparable.
+
+## C2: decode graph node cut (2026-11-30)
+Evidence labels: node counts LIVE-MEASURED (RT_PROFILE `graph_nodes`, LC8k decode); timings LIVE-MEASURED paired; E-ID, verify COMPONENT-TESTED/LIVE (bitwise).
+
+Node histogram (`RT_MLX_PROFILE=1 RT_MLX_PROFILE_NODES=1`, one `RT_NODES` line per step) showed the decode graph at 2,973 nodes: Reshape 502, QuantizedMatmul 391, Broadcast 220, RMSNorm 191, Arange 120, ... The cuts, all value-identical (same kernels, operand order and reduction axis; bitwise E-ID):
+- `gather_qmm` was called without lhs indices, so MLX added an Arange + Broadcast (+ reshapes) to every one of the 3 calls per MoE layer (about 370 nodes). Decode now passes cached evaluated constants (zeros for the up/gate projections, iota for the down projection).
+- L == 1 MoE (`moe_decode`) works on `[1, 1, H]` directly (no flatten / expand / squeeze / reshape views), fuses score normalisation, score weighting and the shared-expert `sigmoid * shared + routed + residual` into compiled elementwise ops (each intermediate still rounds to bf16 as in the separate ops).
+- GDN q/k scale multiplies are one compiled op each (no scalar Broadcast); the gated-norm output is reshaped once instead of reshaping z and o.
+- Paged single-token attention: `[Hq, 1, D]` is a plain reshape of `[1, 1, Hq, D]`, so q skips transpose + reshape and the attention output skips reshape + transpose + reshape.
+General (prefill, verify, L > 1) paths are unchanged; `RT_MOE_GENERAL=1` forces the general MoE path for A/B.
+
+Results (paired, interleaved, same session): graph_nodes 2,973 -> 2,213 (-25.6 percent); host_cpu_ms 5.05 -> 4.76 (-5.8 percent); step_ms median 12.31 -> 11.95 (ratio 0.971). E-ID short set old-vs-new bitwise pass; verify (accept/reject, D = 4 and 8) logits nrmse 0.0 across 9 runs.
+
+## Pool access contract (C1 review follow-up)
+`PagePool::host_row` / `SnapshotStore::host_row` refuse a pool array that is not the resident evaluated array the owner allocated (placeholder left by `take_device_array`, wrong size, unevaluated). A native unit test (`pool_host_row_writes_in_place_per_row_and_refuses_bad_access`, bf16 and f32) covers per-row writes, neighbour rows untouched, out-of-range and taken-array refusal.

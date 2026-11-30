@@ -6,6 +6,7 @@
 #include "../rt_mlx_executor.h"
 
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -141,6 +142,55 @@ RT_TEST(mlx_rejects_continuation_and_sliding_and_kv_sharing) {
     km.layers = shared;
     km.recurrent_state_bytes = 0;
     CHECK_FAILS(make_mlx_executor(km, kPageTokens), RT_UNSUPPORTED);
+}
+
+
+// C1/C2 host writeback contract: host_row addresses rows of the resident pool array in place, per row (P0 page /
+// snapshot slot), refuses out-of-range indices and refuses a pool whose array was taken out.
+static float bf16_to_f32_bits(uint16_t b) {
+    uint32_t u = uint32_t(b) << 16;
+    float f;
+    std::memcpy(&f, &u, sizeof f);
+    return f;
+}
+
+RT_TEST(pool_host_row_writes_in_place_per_row_and_refuses_bad_access) {
+    for (bool bf16 : {true, false}) {
+        PagePool pp(4, 0, 16, bf16);
+        auto pg = pp.alloc(2);
+        void* row = pp.host_row(pg[1].index);
+        for (int i = 0; i < 16; ++i) {
+            if (bf16) static_cast<uint16_t*>(row)[i] = uint16_t(0x3f80 + i);
+            else static_cast<float*>(row)[i] = 1.0f + float(i);
+        }
+        float got[16], other[16];
+        pp.read_floats(pg[1], got, 16);
+        pp.read_floats(pg[0], other, 16);
+        for (int i = 0; i < 16; ++i) {
+            CHECK(got[i] == (bf16 ? bf16_to_f32_bits(uint16_t(0x3f80 + i)) : 1.0f + float(i)));
+            CHECK(other[i] == 0.0f);  // neighbouring page untouched
+        }
+        CHECK_FAILS(pp.host_row(4), RT_INVALID_ARGUMENT);
+        auto taken = pp.take_device_array();  // placeholder left behind: not the resident array
+        CHECK_FAILS(pp.host_row(pg[0].index), RT_INVALID_ARGUMENT);
+        pp.set_device_array(std::move(taken));
+        CHECK(pp.host_row(pg[0].index) != nullptr);
+
+        SnapshotStore ss(3, 8, bf16);
+        auto sn = ss.alloc(1);
+        void* srow = ss.host_row(sn[0].index);
+        for (int i = 0; i < 8; ++i) {
+            if (bf16) static_cast<uint16_t*>(srow)[i] = uint16_t(0x4000 + i);
+            else static_cast<float*>(srow)[i] = 2.0f + float(i);
+        }
+        float sg[8];
+        ss.read_floats(sn[0], sg, 8);
+        for (int i = 0; i < 8; ++i) CHECK(sg[i] == (bf16 ? bf16_to_f32_bits(uint16_t(0x4000 + i)) : 2.0f + float(i)));
+        CHECK_FAILS(ss.host_row(3), RT_INVALID_ARGUMENT);
+        auto staken = ss.take_device_array();
+        CHECK_FAILS(ss.host_row(sn[0].index), RT_INVALID_ARGUMENT);
+        ss.set_device_array(std::move(staken));
+    }
 }
 
 RT_TEST_MAIN()
