@@ -1,0 +1,51 @@
+gpu-lock acquired by m1
+=== lm MR=2
+GATE (row r of M-row call bitwise equal to M=1, every M in 1..32)
+op                     shape                                                 tested  verdict
+qmv_rows               x[M,2048] w4g64[248320,2048]                              32  PASS
+
+SWEEP (us per call, chained, ABBA-averaged). base = non-invariant comparator
+qmv_rows | x[M,2048] w4g64[248320,2048] | base=mlx_qmm_Mrow
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1      964.8       1.00        704.7         1.37
+     2     1293.3       1.34        820.7         1.58
+     4     2522.2       2.61        803.7         3.14
+     8     4987.7       5.17        828.8         6.02
+=== lm MR=4
+GATE (row r of M-row call bitwise equal to M=1, every M in 1..32)
+op                     shape                                                 tested  verdict
+qmv_rows               x[M,2048] w4g64[248320,2048]                              32  PASS
+
+SWEEP (us per call, chained, ABBA-averaged). base = non-invariant comparator
+qmv_rows | x[M,2048] w4g64[248320,2048] | base=mlx_qmm_Mrow
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1      949.9       1.00        698.4         1.36
+     2     1286.8       1.35        814.8         1.58
+     4     2213.6       2.33        806.7         2.74
+     8     4355.5       4.59        823.0         5.29
+=== lm MR=8
+GATE (row r of M-row call bitwise equal to M=1, every M in 1..32)
+op                     shape                                                 tested  verdict
+qmv_rows               x[M,2048] w4g64[248320,2048]                              32  PASS
+
+SWEEP (us per call, chained, ABBA-averaged). base = non-invariant comparator
+qmv_rows | x[M,2048] w4g64[248320,2048] | base=mlx_qmm_Mrow
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1      959.4       1.00        705.6         1.36
+     2     1295.5       1.35        831.2         1.56
+     4     2199.7       2.29        806.4         2.73
+     8     4618.4       4.81        820.0         5.63
+=== lm MR=16
+GATE (row r of M-row call bitwise equal to M=1, every M in 1..32)
+op                     shape                                                 tested  verdict
+qmv_rows               x[M,2048] w4g64[248320,2048]                              32  PASS
+
+SWEEP (us per call, chained, ABBA-averaged). base = non-invariant comparator
+qmv_rows | x[M,2048] w4g64[248320,2048] | base=mlx_qmm_Mrow
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1      969.0       1.00        720.4         1.35
+     2     1300.6       1.34        819.9         1.59
+     4     2211.2       2.28        803.0         2.75
+     8     4617.7       4.77        824.5         5.60
+gpu-lock released by m1
+TUNE-DONE
