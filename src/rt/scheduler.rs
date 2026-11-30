@@ -304,14 +304,42 @@ pub struct SchedulerCore {
     prefix_hit_order: bool,
     /// Requests re-queued by preemption at the front of `waiting`.
     requeued: BTreeSet<u64>,
-    /// Cached exact-prefix hit pages per waiting request: (cache epoch, pages).
-    hit_cache: BTreeMap<u64, (u64, usize)>,
-    /// Bumped on every change to the block or snapshot caches (lookup results may change).
-    cache_epoch: u64,
+    /// Waiting requests that are not re-queued: block-chain hashes and the current
+    /// exact-prefix hit key (the order key used by the hit-order reorder).
+    wait_hits: BTreeMap<u64, WaitHit>,
+    /// Waiting request ids indexed by each block-chain hash of their prompt.
+    chain_index: BTreeMap<BlockHash, BTreeSet<u64>>,
     /// Lookups issued by the hit-order reorder (test observability).
     hit_recomputes: u64,
     /// Audit only: every evicted block, when enabled.
     eviction_log: Option<Vec<EvictedBlock>>,
+}
+
+/// Waiting request state for the hit-order reorder (B4 item e).
+struct WaitHit {
+    chain: Vec<BlockHash>,
+    key: usize,
+}
+
+/// Exact-prefix hit key for a block chain, computed exactly as `lookup` does:
+/// leading blocks that are cached, then (recurrent) truncated to the last block
+/// that has a snapshot.
+fn hit_key(
+    hash_page: &BTreeMap<BlockHash, rt_page_ref>,
+    snap_cache: &BTreeMap<BlockHash, CachedSnap>,
+    recurrent: bool,
+    chain: &[BlockHash],
+) -> usize {
+    let mut k = 0;
+    while k < chain.len() && hash_page.contains_key(&chain[k]) {
+        k += 1;
+    }
+    if recurrent {
+        while k > 0 && !snap_cache.contains_key(&chain[k - 1]) {
+            k -= 1;
+        }
+    }
+    k
 }
 
 /// Audit record of one evicted block.
@@ -391,8 +419,8 @@ impl SchedulerCore {
             srpt_prefill: false,
             prefix_hit_order: false,
             requeued: BTreeSet::new(),
-            hit_cache: BTreeMap::new(),
-            cache_epoch: 0,
+            wait_hits: BTreeMap::new(),
+            chain_index: BTreeMap::new(),
             hit_recomputes: 0,
             eviction_log: None,
         })
@@ -528,7 +556,7 @@ impl SchedulerCore {
         let k = pkey(page);
         self.blocks.register_full_block(hash, page);
         self.cached_pages.insert(k, hash);
-        self.cache_epoch += 1; self.hash_page.insert(hash, page);
+        self.hash_page.insert(hash, page); self.note_cache_change(hash);
         self.tick += 1;
         let kind = node.and_then(|n| self.trie.get(&n)).map(|n| n.kind);
         self.meta.insert(k, PageMeta { page, hash: Some(hash), last_access: self.tick, hits: 0, prefix_depth: depth, node, kind });
@@ -536,7 +564,7 @@ impl SchedulerCore {
         self.note_cached(hash, parent, tokens.to_vec(), salt.to_vec(), node);
         let snap = if want_snap {
             let s = self.pop_snap();
-            self.cache_epoch += 1; self.snap_cache.insert(hash, CachedSnap { snap: s, users: 0, last_access: self.tick });
+            self.snap_cache.insert(hash, CachedSnap { snap: s, users: 0, last_access: self.tick }); self.note_cache_change(hash);
             Some(s)
         } else {
             None
@@ -630,6 +658,7 @@ impl SchedulerCore {
         self.paths.insert(req.id, hashes.into_iter().zip(ranges).collect());
         self.orig_prompt_len.insert(req.id, req.prompt.len());
         self.generated_offset.insert(req.id, 0);
+        self.index_wait(req.id, &req.prompt, &req.cache_salt);
         self.waiting.push_back(req);
         Ok(())
     }
@@ -712,7 +741,7 @@ impl SchedulerCore {
                     self.cached_pages.insert(k, hash); // policy picked a non-leaf; refuse it
                     continue;
                 }
-                self.cache_epoch += 1; self.hash_page.remove(&hash);
+                self.hash_page.remove(&hash); self.note_cache_change(hash);
                 let meta = self.meta.remove(&k);
                 self.blocks.forget(page);
                 if let Some(log) = self.eviction_log.as_mut() {
@@ -729,7 +758,7 @@ impl SchedulerCore {
                         pi.children = pi.children.saturating_sub(1);
                     }
                 }
-                if let Some(c) = { self.cache_epoch += 1; self.snap_cache.remove(&hash) } {
+                if let Some(c) = { let r = self.snap_cache.remove(&hash); self.note_cache_change(hash); r } {
                     debug_assert_eq!(c.users, 0, "a cached snapshot in use implies its pages are referenced");
                     self.free_snaps.insert(skey(c.snap));
                     self.stats.evicted_snapshots += 1;
@@ -812,9 +841,63 @@ impl SchedulerCore {
             .collect();
         idle.sort();
         for (_, h) in idle.into_iter().take(need) {
-            let c = { self.cache_epoch += 1; self.snap_cache.remove(&h) }.expect("listed above");
+            let c = { let r = self.snap_cache.remove(&h); self.note_cache_change(h); r }.expect("listed above");
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
+        }
+    }
+
+    /// Block-chain hashes of a prompt, as `lookup` computes them (full blocks only, and
+    /// never the block holding the last prompt token).
+    fn prompt_chain(&self, prompt: &[u32], salt: &[u8]) -> Vec<BlockHash> {
+        if !self.cfg.prefix_cache || prompt.is_empty() {
+            return Vec::new();
+        }
+        let pt = self.cfg.page_tokens as usize;
+        let max_blocks = (prompt.len() - 1) / pt;
+        let mut out = Vec::with_capacity(max_blocks);
+        let mut parent: Option<BlockHash> = None;
+        for block in prompt[..max_blocks * pt].chunks_exact(pt) {
+            let h = BlockManager::chain_hash(parent.as_ref(), block, salt);
+            out.push(h);
+            parent = Some(h);
+        }
+        out
+    }
+
+    /// Index a request that joins the waiting queue (not re-queued).
+    fn index_wait(&mut self, id: u64, prompt: &[u32], salt: &[u8]) {
+        let chain = self.prompt_chain(prompt, salt);
+        for h in &chain {
+            self.chain_index.entry(*h).or_default().insert(id);
+        }
+        let key = hit_key(&self.hash_page, &self.snap_cache, self.cfg.has_recurrent, &chain);
+        self.hit_recomputes += 1;
+        self.wait_hits.insert(id, WaitHit { chain, key });
+    }
+
+    /// Drop a request from the hit index (admitted, cancelled). No-op if not indexed.
+    fn unindex_wait(&mut self, id: u64) {
+        let Some(w) = self.wait_hits.remove(&id) else { return };
+        for h in &w.chain {
+            if let Some(ids) = self.chain_index.get_mut(h) {
+                ids.remove(&id);
+                if ids.is_empty() {
+                    self.chain_index.remove(h);
+                }
+            }
+        }
+    }
+
+    /// A block or snapshot was cached or dropped under `hash`. Only waiting requests whose
+    /// prompt chain contains `hash` can see a different hit key, so only those are looked up.
+    fn note_cache_change(&mut self, hash: BlockHash) {
+        let Some(ids) = self.chain_index.get(&hash) else { return };
+        let ids: Vec<u64> = ids.iter().copied().collect();
+        for id in ids {
+            let w = self.wait_hits.get_mut(&id).expect("indexed ids are waiting");
+            w.key = hit_key(&self.hash_page, &self.snap_cache, self.cfg.has_recurrent, &w.chain);
+            self.hit_recomputes += 1;
         }
     }
 
@@ -826,7 +909,7 @@ impl SchedulerCore {
         };
         self.waiting.remove(pos);
         self.requeued.remove(&id);
-        self.hit_cache.remove(&id);
+        self.unindex_wait(id);
         self.paths.remove(&id);
         self.orig_prompt_len.remove(&id);
         self.generated_offset.remove(&id);
@@ -838,20 +921,9 @@ impl SchedulerCore {
     fn reorder_waiting_by_hits(&mut self) {
         let n = self.waiting.len();
         let skip = self.waiting.iter().take_while(|r| self.requeued.contains(&r.id)).count();
-        let mut keyed: Vec<(usize, usize)> = Vec::with_capacity(n - skip);
-        for i in skip..n {
-            let id = self.waiting[i].id;
-            let hits = match self.hit_cache.get(&id) {
-                Some(&(epoch, h)) if epoch == self.cache_epoch => h,
-                _ => {
-                    self.hit_recomputes += 1;
-                    let h = self.lookup(&self.waiting[i]).1.len();
-                    self.hit_cache.insert(id, (self.cache_epoch, h));
-                    h
-                }
-            };
-            keyed.push((hits, i));
-        }
+        let mut keyed: Vec<(usize, usize)> = (skip..n)
+            .map(|i| (self.wait_hits.get(&self.waiting[i].id).expect("indexed on submit").key, i))
+            .collect();
         keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let mut slots: Vec<Option<Request>> = self.waiting.drain(..).map(Some).collect();
         let mut out: VecDeque<Request> = VecDeque::with_capacity(n);
@@ -942,7 +1014,7 @@ impl SchedulerCore {
             committed_pages += need_pages;
             let req = self.waiting.pop_front().expect("peeked");
             self.requeued.remove(&req.id);
-            self.hit_cache.remove(&req.id);
+            self.unindex_wait(req.id);
             let own_snaps: Vec<rt_snapshot_ref> = (0..need_snaps).map(|_| self.pop_snap()).collect();
             self.tick += 1;
             for &p in &hit_pages {
@@ -1001,7 +1073,6 @@ impl SchedulerCore {
         *off += seq.generated;
         let remaining = seq.req.max_new_tokens.saturating_sub(seq.generated).max(1);
         self.requeued.insert(seq.req.id);
-        self.hit_cache.remove(&seq.req.id);
         self.waiting.push_front(Request {
             id: seq.req.id,
             prompt: seq.tokens,
@@ -1225,7 +1296,7 @@ impl SchedulerCore {
                 self.blocks.register_full_block(h, page);
                 self.blocks.acquire(page);
                 self.cached_pages.insert(k, h);
-                self.cache_epoch += 1; self.hash_page.insert(h, page);
+                self.hash_page.insert(h, page); self.note_cache_change(h);
                 self.tick += 1;
                 self.meta.insert(
                     k,
@@ -1340,7 +1411,7 @@ impl SchedulerCore {
                     let slot = seq.own_snaps.iter().position(|s| *s == cur).expect("current state is owned");
                     seq.own_snaps[slot] = fresh;
                     self.tick += 1;
-                    self.cache_epoch += 1; self.snap_cache.insert(h, CachedSnap { snap: cur, users: 1, last_access: self.tick });
+                    self.snap_cache.insert(h, CachedSnap { snap: cur, users: 1, last_access: self.tick }); self.note_cache_change(h);
                     self.stats.cached_snapshots += 1;
                     if self.persist {
                         self.io.push(IoAction::PersistSnapshot { hash: h, snap: cur });
@@ -1821,26 +1892,101 @@ mod tests {
         assert!(c.observe_step_receipt(p.plan_id(), 100).is_err(), "each receipt counts once");
     }
 
+    /// Every waiting request's stored key equals the uncached lookup result.
+    fn assert_keys_match_lookup(c: &SchedulerCore) {
+        for r in &c.waiting {
+            if c.requeued.contains(&r.id) {
+                continue;
+            }
+            let want = c.lookup(r).1.len();
+            assert_eq!(c.wait_hits[&r.id].key, want, "request {}", r.id);
+        }
+    }
+
     #[test]
     fn b4_prefixhit_cache_lookups_amortized() {
         let mut c = core(cfg(false, true));
         c.submit(req(1, (1..=12).collect(), 1)).unwrap();
         run(&mut c, fake);
+        let before = c.hit_recomputes;
         for id in 2..=9u64 {
             let base = 20 * id as u32;
             c.submit(req(id, (base..base + 12).collect(), 1)).unwrap();
         }
+        assert_eq!(c.hit_recomputes - before, 8, "one key computation per arrival");
         let before = c.hit_recomputes;
         c.reorder_waiting_by_hits();
-        assert_eq!(c.hit_recomputes - before, 8, "first pass looks up each waiting request once");
-        let before = c.hit_recomputes;
         c.reorder_waiting_by_hits();
+        assert_eq!(c.hit_recomputes - before, 0, "reorder reads stored keys only");
+    }
+
+    #[test]
+    fn b4_prefixhit_block_event_touches_only_affected_requests() {
+        let mut c = core(cfg(false, true));
+        c.set_prefix_hit_order(true);
+        for id in 1..=64u64 {
+            c.submit(req(id, vec![id as u32; 12], 1)).unwrap(); // unrelated prompts
+        }
+        let hot: Vec<u32> = (1..=13).collect();
+        c.submit(req(100, hot.clone(), 1)).unwrap();
+        let chain = c.prompt_chain(&hot, b"test");
+        assert_eq!(chain.len(), 3);
+        for (step, h) in chain.iter().enumerate() {
+            let before = c.hit_recomputes;
+            c.hash_page.insert(*h, rt_page_ref { index: step as u32, generation: 1 });
+            c.note_cache_change(*h);
+            assert_eq!(c.hit_recomputes - before, 1, "step {step}: only the hot request is looked up");
+        }
+        assert_eq!(c.wait_hits[&100].key, 3);
         c.reorder_waiting_by_hits();
-        assert_eq!(c.hit_recomputes - before, 0, "no cache change: no lookups");
-        c.submit(req(10, (300..312).collect(), 1)).unwrap();
-        let before = c.hit_recomputes;
+        assert_eq!(c.waiting_ids()[0], 100, "hot request moves to the front");
+    }
+
+    #[test]
+    fn b4_prefixhit_keys_match_lookup_with_evictions() {
+        let mut c = core(cfg(false, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        let mut b: Vec<u32> = (1..=12).collect();
+        b.push(50);
+        let mut cc: Vec<u32> = (1..=8).collect();
+        cc.extend([60, 61, 62, 63, 64]);
+        let mut d: Vec<u32> = (1..=12).collect();
+        d.push(70);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap();
+        c.submit(req(3, b, 1)).unwrap();
+        c.submit(req(4, (200..=205).collect(), 1)).unwrap();
+        c.submit(req(5, cc, 1)).unwrap();
+        c.submit(req(6, d, 1)).unwrap();
+        assert_keys_match_lookup(&c);
+        assert_eq!(c.wait_hits[&3].key, 3);
+        c.evict_pages(1);
+        assert_keys_match_lookup(&c);
+        assert!(c.wait_hits[&3].key < 3, "the eviction shrank the hit");
+        c.evict_pages(2);
+        assert_keys_match_lookup(&c);
+        c.set_prefix_hit_order(true);
         c.reorder_waiting_by_hits();
-        assert_eq!(c.hit_recomputes - before, 1, "only the new arrival is looked up");
+        assert_keys_match_lookup(&c);
+    }
+
+    #[test]
+    fn b4_prefixhit_keys_match_lookup_recurrent_snapshots() {
+        let mut c = core(cfg(true, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        let mut b: Vec<u32> = (1..=12).collect();
+        b.push(50);
+        let mut cc: Vec<u32> = (1..=8).collect();
+        cc.extend([60, 61, 62, 63, 64]);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap();
+        c.submit(req(3, b, 1)).unwrap();
+        c.submit(req(4, cc, 1)).unwrap();
+        assert_keys_match_lookup(&c);
+        c.evict_pages(1);
+        assert_keys_match_lookup(&c);
+        c.evict_pages(2);
+        assert_keys_match_lookup(&c);
     }
 
     #[test]
