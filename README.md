@@ -126,3 +126,6 @@ cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 The MLX executor writes committed K/V rows and GDN state straight into the persistent PagePool / SnapshotStore rows after the step's single eval (no pool re-formation). LIVE-MEASURED, paired runs: decode writeback 1.5 ms -> 0.5 ms, step_ms -4 to -6 percent at 8k and -3.5 percent at 32k, 2048-token prefill writeback 41-85 ms -> 1-6 ms; E-ID bitwise vs the old path. Does not reach the 0.3 ms writeback target (memory-bandwidth floor of the GDN state copy). See `docs/RT_B2_OWNED_HOTPATH.md`; `RT_HOST_WRITEBACK_OFF=1` restores the old writeback for A/B.
 
 B2 C2 (2026-11-30): decode graph nodes 2,973 -> 2,213 (-25.6 percent), host_cpu -5.8 percent, paired step ratio 0.971, bitwise E-ID and verify. See `docs/RT_B2_OWNED_HOTPATH.md`.
+
+### M6 storage-policy headroom (round 1, COMPONENT-TESTED simulation)
+`src/rt/m6_policy_sim.rs` is a deterministic GPU-free replay of agent workloads (tool loops, shared documents, idle gaps) against a fixed page pool with arms H0 (leaf-LRU), S0 (session-aware), ORACLE-leaf (ceiling) and INF (floor). Run `scripts/bench/m6_policy_headroom.sh`; results, the pre-stated GO/NO-GO rule, verdict and closed-form bounds are in `evidence/rt-m6/HEADROOM.md`. No eviction policy is implemented yet.
