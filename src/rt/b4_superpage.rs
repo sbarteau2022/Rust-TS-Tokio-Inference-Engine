@@ -114,7 +114,7 @@ impl SuperpageTable {
 /// The band is best k +- 1, where best k is the k of the lowest window mean seen.
 /// Leaving the band for `m_required` consecutive windows moves k one step toward the
 /// band; a move starts a cooldown of `cooldown_windows` windows. A fallback (no run for
-/// a request) returns k to k_min at once.
+/// a request) moves k one step down at the next window close, then cool-down.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SuperpageGovernor {
     k: u32,
@@ -128,6 +128,7 @@ pub struct SuperpageGovernor {
     best: Option<(u64, u32)>,
     out_streak: u32,
     cooldown: u32,
+    frag: bool,
 }
 
 impl SuperpageGovernor {
@@ -145,6 +146,7 @@ impl SuperpageGovernor {
             best: None,
             out_streak: 0,
             cooldown: 0,
+            frag: false,
         }
     }
 
@@ -165,16 +167,26 @@ impl SuperpageGovernor {
         }
     }
 
-    /// Base pages could not supply a run: return to the smallest superpage.
+    /// Base pages could not supply a run in this window: the next window close moves k
+    /// one step down (no jump), then a cool-down. The caller's per-allocation base-page
+    /// fallback is unchanged.
     pub fn fragmented(&mut self) {
-        self.k = self.k_min;
-        self.out_streak = 0;
+        self.frag = true;
     }
 
     fn close_window(&mut self, mean: u64) {
         match self.best {
             Some((m, _)) if mean >= m => {}
             _ => self.best = Some((mean, self.k)),
+        }
+        if self.frag {
+            self.frag = false;
+            self.out_streak = 0;
+            if self.k > self.k_min {
+                self.k -= 1;
+            }
+            self.cooldown = self.cooldown_windows;
+            return;
         }
         if self.cooldown > 0 {
             self.cooldown -= 1;
@@ -263,20 +275,40 @@ mod tests {
     }
 
     #[test]
-    fn b4_superpage_governor_one_step_cooldown_and_fallback() {
-        // Best window at k = 2 gives band [1, 3]. A fallback drops k to k_min = 0.
+    fn b4_superpage_governor_one_step_down_on_fragmentation_with_cooldown() {
+        // Best window at k = 2. Fragmentation in a window moves k one step down at its close.
         let mut g = SuperpageGovernor::new(0, 4, 2, 1, 2, 1);
         g.observe(100);
         assert_eq!(g.k(), 2);
         g.fragmented();
-        assert_eq!(g.k(), 0);
+        assert_eq!(g.k(), 2, "no jump at the fallback itself");
+        g.observe(100);
+        assert_eq!(g.k(), 1, "one step down at window close");
         let mut seq = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..3 {
             g.observe(100);
             seq.push(g.k());
         }
-        // Two out-of-band windows move one step; one cooldown window; then in band.
-        assert_eq!(seq, vec![0, 1, 1, 1]);
+        // Cool-down window, then in band (best 2, band [1, 3]): k stays.
+        assert_eq!(seq, vec![1, 1, 1]);
+    }
+
+    #[test]
+    fn b4_superpage_governor_measured_receipts_drive_band() {
+        // Best measured window at k = 2 (band [1, 3]). Two fragmented windows step down
+        // twice; then m = 2 out-of-band windows step back up one step.
+        let mut g = SuperpageGovernor::new(0, 4, 2, 1, 2, 0);
+        g.observe(90);
+        g.fragmented();
+        g.observe(120);
+        assert_eq!(g.k(), 1);
+        g.fragmented();
+        g.observe(120);
+        assert_eq!(g.k(), 0);
+        g.observe(120);
+        assert_eq!(g.k(), 0, "first out-of-band window");
+        g.observe(120);
+        assert_eq!(g.k(), 1, "second out-of-band window moves one step up");
     }
 
     #[test]

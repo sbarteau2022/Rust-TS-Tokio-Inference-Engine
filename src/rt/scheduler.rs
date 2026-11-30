@@ -296,6 +296,14 @@ pub struct SchedulerCore {
     superpage_alloc: bool,
     /// B4 item (c): band governor choosing k (used only when superpage_alloc is on).
     sp_gov: super::b4_superpage::SuperpageGovernor,
+    /// B4 c-fix: id of the last completed step; measured receipts are accepted only for it.
+    last_plan_id: Option<u64>,
+    /// B4 item (d), default off: shortest-remaining-first prefill order.
+    srpt_prefill: bool,
+    /// B4 item (e), default off: prefix-hit-aware waiting order.
+    prefix_hit_order: bool,
+    /// Requests re-queued by preemption at the front of `waiting`.
+    requeued: usize,
     /// Audit only: every evicted block, when enabled.
     eviction_log: Option<Vec<EvictedBlock>>,
 }
@@ -373,6 +381,10 @@ impl SchedulerCore {
             recurrent_budget_chunks: false,
             superpage_alloc: false,
             sp_gov: super::b4_superpage::SuperpageGovernor::new(0, 4, 2, 8, 2, 1),
+            last_plan_id: None,
+            srpt_prefill: false,
+            prefix_hit_order: false,
+            requeued: 0,
             eviction_log: None,
         })
     }
@@ -396,6 +408,29 @@ impl SchedulerCore {
     /// B4 item (c): superpage handout behind the band governor (default off).
     pub fn set_superpage_alloc(&mut self, on: bool) {
         self.superpage_alloc = on;
+    }
+
+    /// B4 item (d): shortest-remaining-first ordering of the prefill phase (default off).
+    pub fn set_srpt_prefill(&mut self, on: bool) {
+        self.srpt_prefill = on;
+    }
+
+    /// B4 item (e): prefix-hit-aware waiting order (default off).
+    pub fn set_prefix_hit_order(&mut self, on: bool) {
+        self.prefix_hit_order = on;
+    }
+
+    /// B4 c-fix: feed the superpage governor one measured step receipt (microseconds)
+    /// for the last completed step. The core reads no clock; the caller measures.
+    /// Each receipt counts once; a receipt for any other plan is rejected.
+    pub fn observe_step_receipt(&mut self, plan_id: u64, measured_us: u64) -> Result<(), SchedError> {
+        match self.last_plan_id {
+            Some(p) if p == plan_id => {}
+            other => return serr(format!("receipt for plan {plan_id}, last completed is {other:?}")),
+        }
+        self.last_plan_id = None;
+        self.sp_gov.observe(measured_us);
+        Ok(())
     }
 
     pub fn set_step_budget(&mut self, budget: StepBudget) {
@@ -774,6 +809,24 @@ impl SchedulerCore {
         }
     }
 
+    /// B4 item (e): stable-sort the non-requeued waiting requests by exact-prefix hit
+    /// pages, descending (FCFS on ties). Preempted (requeued) requests stay in front.
+    fn reorder_waiting_by_hits(&mut self) {
+        let n = self.waiting.len();
+        let skip = self.requeued.min(n);
+        let mut keyed: Vec<(usize, usize)> = (skip..n).map(|i| (self.lookup(&self.waiting[i]).1.len(), i)).collect();
+        keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut slots: Vec<Option<Request>> = self.waiting.drain(..).map(Some).collect();
+        let mut out: VecDeque<Request> = VecDeque::with_capacity(n);
+        for slot in slots.iter_mut().take(skip) {
+            out.push_back(slot.take().expect("front slot"));
+        }
+        for &(_, i) in &keyed {
+            out.push_back(slots[i].take().expect("each index once"));
+        }
+        self.waiting = out;
+    }
+
     /// B4 item (c): hand out `n` base pages as contiguous runs of the governor's
     /// superpage length when a run exists; otherwise the lowest free page, and the
     /// governor is told about the fallback. Block-table entries stay one per base page.
@@ -819,6 +872,9 @@ impl SchedulerCore {
 
     /// FCFS admission with lazy per-block assignment (no `max_new_tokens` reservation).
     fn admit(&mut self) {
+        if self.prefix_hit_order {
+            self.reorder_waiting_by_hits();
+        }
         let mut committed_pages = 0usize;
         while self.running.len() < self.cfg.max_running {
             let Some(req) = self.waiting.front() else { break };
@@ -848,6 +904,7 @@ impl SchedulerCore {
             }
             committed_pages += need_pages;
             let req = self.waiting.pop_front().expect("peeked");
+            self.requeued = self.requeued.saturating_sub(1);
             let own_snaps: Vec<rt_snapshot_ref> = (0..need_snaps).map(|_| self.pop_snap()).collect();
             self.tick += 1;
             for &p in &hit_pages {
@@ -905,6 +962,7 @@ impl SchedulerCore {
         let off = self.generated_offset.entry(seq.req.id).or_insert(0);
         *off += seq.generated;
         let remaining = seq.req.max_new_tokens.saturating_sub(seq.generated).max(1);
+        self.requeued += 1;
         self.waiting.push_front(Request {
             id: seq.req.id,
             prompt: seq.tokens,
@@ -945,7 +1003,12 @@ impl SchedulerCore {
         let ctx_w = u64::from(self.step_budget.context_block_weight);
         let mut chosen: Vec<(u64, u32, u64)> = Vec::new();
         for phase_decode in [true, false] {
-            let order: Vec<u64> = self.running.iter().map(|s| s.req.id).collect();
+            let mut order: Vec<u64> = self.running.iter().map(|s| s.req.id).collect();
+            if !phase_decode && self.srpt_prefill {
+                // B4 item (d): shortest remaining prefill first; stable on admission order.
+                let pend: BTreeMap<u64, u32> = self.running.iter().map(|s| (s.req.id, s.pending())).collect();
+                order.sort_by_key(|id| pend[id]);
+            }
             for seq_id in order {
                 if chosen.len() >= self.cfg.max_seqs_per_step || budget == 0 {
                     break;
@@ -1037,11 +1100,6 @@ impl SchedulerCore {
         }
         if chosen.is_empty() {
             return Ok(None);
-        }
-        if self.superpage_alloc {
-            // Receipt for the governor: this step's total cost.
-            let cost: u64 = chosen.iter().map(|c| c.2).sum();
-            self.sp_gov.observe(cost);
         }
         let mut steps = Vec::with_capacity(chosen.len());
         let mut entries = Vec::with_capacity(chosen.len());
@@ -1190,6 +1248,7 @@ impl SchedulerCore {
             self.in_flight = Some(inflight);
             return serr(format!("complete_step for plan {plan_id}, in flight is {want}"));
         }
+        self.last_plan_id = Some(plan_id);
         let by_id: BTreeMap<u64, &SeqResult> = results.iter().map(|r| (r.seq_id, r)).collect();
         if by_id.len() != results.len() || by_id.len() != inflight.entries.len()
             || inflight.entries.iter().any(|e| !by_id.contains_key(&e.seq_id))
@@ -1655,6 +1714,72 @@ mod tests {
             }
         }
         panic!("did not finish");
+    }
+
+    #[test]
+    fn b4_srpt_shorter_prefill_goes_first() {
+        let mut c = core(cfg(false, false));
+        c.set_srpt_prefill(true);
+        c.submit(req(1, (1..=20).collect(), 2)).unwrap();
+        c.submit(req(2, vec![1, 2, 3], 2)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 2, "3 pending tokens before 20");
+        assert_eq!(p.seqs()[1].seq_id, 1);
+    }
+
+    #[test]
+    fn b4_srpt_off_and_ties_keep_admission_order() {
+        let mut off = core(cfg(false, false));
+        off.submit(req(1, (1..=20).collect(), 2)).unwrap();
+        off.submit(req(2, vec![1, 2, 3], 2)).unwrap();
+        let p = off.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 1, "flag off: admission order");
+        let mut tie = core(cfg(false, false));
+        tie.set_srpt_prefill(true);
+        tie.submit(req(1, vec![1, 2, 3], 2)).unwrap();
+        tie.submit(req(2, vec![4, 5, 6], 2)).unwrap();
+        let p = tie.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 1, "equal pending: stable");
+    }
+
+    #[test]
+    fn b4_prefixhit_higher_hit_admitted_first() {
+        let mut c = core(cfg(false, true));
+        c.set_prefix_hit_order(true);
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap();
+        let mut shared: Vec<u32> = (1..=12).collect();
+        shared.extend([50, 51]);
+        c.submit(req(3, shared, 1)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 3, "cached prefix admitted first");
+    }
+
+    #[test]
+    fn b4_prefixhit_off_keeps_fcfs_order() {
+        let mut c = core(cfg(false, true));
+        c.submit(req(1, (1..=12).collect(), 1)).unwrap();
+        run(&mut c, fake);
+        c.submit(req(2, (100..=111).collect(), 1)).unwrap();
+        let mut shared: Vec<u32> = (1..=12).collect();
+        shared.extend([50, 51]);
+        c.submit(req(3, shared, 1)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        assert_eq!(p.seqs()[0].seq_id, 2, "flag off: FCFS");
+    }
+
+    #[test]
+    fn b4_superpage_receipt_api_checks_plan_id() {
+        let mut c = core(cfg(false, false));
+        c.set_superpage_alloc(true);
+        c.submit(req(1, (1..=8).collect(), 2)).unwrap();
+        let p = c.next_step().unwrap().unwrap();
+        let r = fake(&p);
+        c.complete_step(p.plan_id(), &r).unwrap();
+        assert!(c.observe_step_receipt(p.plan_id() + 1, 100).is_err(), "wrong plan id");
+        assert!(c.observe_step_receipt(p.plan_id(), 100).is_ok());
+        assert!(c.observe_step_receipt(p.plan_id(), 100).is_err(), "each receipt counts once");
     }
 
     #[test]
@@ -2336,6 +2461,9 @@ mod tests {
         }
         // Item (c): superpage handout behind its band governor.
         c.set_superpage_alloc(true);
+        // Item (e): prefix-hit-aware waiting order. Item (d) (SRPT) is implemented and
+        // tested but not enabled: its replay falsifier F-d failed (TTFT rose at 50% and 80%).
+        c.set_prefix_hit_order(true);
     }
 
     /// Calibrated budget for the replay (B4 item a): fit Eq. (1) to a synthetic log

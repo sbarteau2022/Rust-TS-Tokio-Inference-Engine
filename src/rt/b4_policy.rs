@@ -276,3 +276,31 @@ mod tests {
         assert!(a.1.n_star > 8 && a.1.n_star < 512);
     }
 }
+
+/// B4 item (e): split memory M between the KV pool and the recurrent-state pool
+/// (makespan Eqs. 5-7): M_kv = M * F_kv / (F_kv + F_state), rounded down; M_state = the
+/// rest; C = floor(M / (F_kv + F_state)) trajectories. Integer arithmetic only.
+pub fn memory_split(m: i64, f_kv: i64, f_state: i64) -> Result<(i64, i64, i64), CalibError> {
+    let total = f_kv.checked_add(f_state).ok_or(CalibError::BadParams)?;
+    if m < 0 || f_kv < 0 || f_state < 0 || total == 0 {
+        return Err(CalibError::BadParams);
+    }
+    let m_kv = ((i128::from(m) * i128::from(f_kv)) / i128::from(total)) as i64;
+    Ok((m_kv, m - m_kv, m / total))
+}
+
+#[cfg(test)]
+mod b4_memsplit_tests {
+    use super::*;
+
+    #[test]
+    fn b4_memsplit_makespan_worked_example() {
+        assert_eq!(memory_split(3_000_000, 1000, 500).unwrap(), (2_000_000, 1_000_000, 2000));
+    }
+
+    #[test]
+    fn b4_memsplit_rejects_bad_params() {
+        assert!(matches!(memory_split(-1, 1000, 500), Err(CalibError::BadParams)));
+        assert!(matches!(memory_split(10, 0, 0), Err(CalibError::BadParams)));
+    }
+}
