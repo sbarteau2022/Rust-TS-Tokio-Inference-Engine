@@ -213,9 +213,11 @@ typedef struct rt_engine_caps {
     uint32_t determinism_modes; /* bitmask of RT_MODE_* */
     uint32_t max_in_flight;
     uint32_t executor;
-    uint64_t page_bytes;     /* K+V bytes for one page across all attention layers */
-    uint64_t snapshot_bytes; /* bytes for one recurrent snapshot */
-} rt_engine_caps; /* 64 bytes */
+    uint64_t page_bytes;     /* K+V bytes for one page across all attention layers, in page_dtype */
+    uint64_t snapshot_bytes; /* bytes for one recurrent snapshot, in snapshot_dtype */
+    uint32_t page_dtype;     /* RT_DTYPE_* of the pool's KV elements (RT_DTYPE_BF16 or RT_DTYPE_F32); B1, additive */
+    uint32_t snapshot_dtype; /* RT_DTYPE_* of the pool's recurrent-state elements; B1, additive */
+} rt_engine_caps; /* 72 bytes */
 
 typedef struct rt_page_ref {
     uint32_t index;
@@ -387,8 +389,8 @@ int32_t rt_snapshot_free(rt_engine* engine, const rt_snapshot_ref* snaps, uint32
  *   base_float + ((kv * page_tokens + t) * kv_heads + h) * head_dim + d.
  * Snapshot layout: opaque to the host; persisted and restored whole.
  *
- * `floats` must equal caps.page_bytes / 4 (pages) or caps.snapshot_bytes / 4
- * (snapshots), else RT_INVALID_ARGUMENT. The ref must be live (RT_STALE_REF)
+ * `floats` must equal the element count: caps.page_bytes / sizeof(caps.page_dtype) (pages) or
+ * caps.snapshot_bytes / sizeof(caps.snapshot_dtype) (snapshots), else RT_INVALID_ARGUMENT. The ref must be live (RT_STALE_REF)
  * and unpinned (RT_BUSY): a pinned ref may be written by an in-flight plan.
  * Neither call changes a generation. */
 typedef struct rt_kv_slot_desc {
@@ -405,6 +407,14 @@ int32_t rt_page_read(rt_engine* engine, rt_page_ref page, float* out, uint64_t f
 int32_t rt_page_write(rt_engine* engine, rt_page_ref page, const float* in, uint64_t floats, rt_error* err);
 int32_t rt_snapshot_read(rt_engine* engine, rt_snapshot_ref snap, float* out, uint64_t floats, rt_error* err);
 int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* in, uint64_t floats, rt_error* err);
+
+/* Native-dtype copies (B1 SSD KV tier, additive): the pool's own bytes, no conversion. `bytes` must equal
+ * caps.page_bytes (pages) or caps.snapshot_bytes (snapshots), i.e. elements x sizeof(caps.page_dtype /
+ * caps.snapshot_dtype). Same liveness / unpinned rules as the float calls. */
+int32_t rt_page_read_raw(rt_engine* engine, rt_page_ref page, void* out, uint64_t bytes, rt_error* err);
+int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, uint64_t bytes, rt_error* err);
+int32_t rt_snapshot_read_raw(rt_engine* engine, rt_snapshot_ref snap, void* out, uint64_t bytes, rt_error* err);
+int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const void* in, uint64_t bytes, rt_error* err);
 
 /* ---- Real weights (ABI v2, additive; docs/RT_MOE_E2E_DESIGN.md) ---------
  * Typed per-model facts a real-weight executor needs beyond rt_layer_desc.
@@ -497,7 +507,7 @@ RT_STATIC_ASSERT(sizeof(rt_tppe_desc) == 88, "rt_tppe_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_injection) == 16, "rt_injection layout");
 RT_STATIC_ASSERT(sizeof(rt_model_desc) == 104, "rt_model_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_pool_desc) == 24, "rt_pool_desc layout");
-RT_STATIC_ASSERT(sizeof(rt_engine_caps) == 64, "rt_engine_caps layout");
+RT_STATIC_ASSERT(sizeof(rt_engine_caps) == 72, "rt_engine_caps layout");
 RT_STATIC_ASSERT(sizeof(rt_page_ref) == 8, "rt_page_ref layout");
 RT_STATIC_ASSERT(sizeof(rt_kv_slot_desc) == 24, "rt_kv_slot_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_snapshot_ref) == 8, "rt_snapshot_ref layout");

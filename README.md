@@ -90,7 +90,7 @@ native/rt/tests/run_s1_kernel_bench.sh          # H-S1a kernel level
 native/rt/tests/run_s1v_timing.sh               # S1V verify timing (T-V)
 
 # B1 SSD KV tier gates (content-addressed page files on local SSD; store root $RT_KV_SSD_ROOT, default db/rt-kv-ssd; workers $RT_KV_SSD_WORKERS)
-scripts/frontier/b1_gates.sh suite     # then: eid | corrupt | restore (restore needs a quiet machine; prints ratio=)
+scripts/frontier/b1_gates.sh suite     # then: eid | corrupt | sched | restore (restore needs a quiet machine; prints ratio=); cap: $RT_KV_SSD_MAX_BYTES
 cargo run --release --example rt_b1_gates --features "rt-engine rt-mlx rt-stores" -- restore ~/models/Qwen3.6Cyber
 
 # MoE E2E reference gates

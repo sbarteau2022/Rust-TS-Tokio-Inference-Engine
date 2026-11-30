@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Frontier-loop gates for track B1 (SSD KV tier). Usage: scripts/frontier/b1_gates.sh <suite|eid|restore|corrupt>
+# Frontier-loop gates for track B1 (SSD KV tier). Usage: scripts/frontier/b1_gates.sh <suite|eid|restore|corrupt|sched>
 # Owner-approved gates (docs/RT_BATCHING_TRACKS_DESIGN.md, track B1). Gates run with a scrubbed environment.
 #   suite   : cargo test (rt-engine rt-mlx) + native 8/0 + MLX tests, plus the disk/ssd store unit tests
 #   eid     : prompt decoded after restoring its prefix from the SSD tier == from scratch (logits sha256 per step)
 #   restore : restore(32k prefix) / recompute prefill(32k) -> prints ratio=<x> (min 0.05, minimize)
 #   corrupt : a flipped byte in a page file is rejected by digest, the block is recomputed, the run succeeds
+#   sched   : end-to-end through the real scheduler driver: persist -> SSD prefix hit -> decode; logits sha256 == recompute
 # A red suite blocks every other gate (owner rule): they refuse to run unless the last suite run was green.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -67,6 +68,13 @@ corrupt)
     grep -q '"pass":true' /tmp/b1_corrupt.json
     echo "corrupt=PASS"
     ;;
+sched)
+    require_suite
+    build_gate
+    ./target/release/examples/rt_b1_gates sched "$M" | tee /tmp/b1_sched.json
+    grep -q '"pass":true' /tmp/b1_sched.json
+    echo "sched=PASS"
+    ;;
 restore)
     require_suite
     build_gate
@@ -81,5 +89,5 @@ restore)
     grep -E "^ratio=[0-9.]+" /tmp/b1_restore.log | tail -1
     ;;
 *)
-    echo "usage: $0 <suite|eid|restore|corrupt>"; exit 2 ;;
+    echo "usage: $0 <suite|eid|restore|corrupt|sched>"; exit 2 ;;
 esac

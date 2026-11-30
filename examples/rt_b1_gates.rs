@@ -3,6 +3,8 @@
 //!   rt_b1_gates eid <ckpt>      prompt decoded after restoring its prefix from the SSD tier == from scratch
 //!   rt_b1_gates corrupt <ckpt>  a flipped byte in a page file is rejected, the block recomputed, the run succeeds
 //!   rt_b1_gates restore <ckpt>  restore(32k prefix) vs recompute prefill(32k): prints `ratio=<restore/recompute>`
+//!   rt_b1_gates sched <ckpt>    end-to-end through the real scheduler driver: persist (SsdSink) -> fresh engine ->
+//!                               SSD prefix hit via Persistence.restore -> decode; logits sha256 == recompute
 //!
 //! Direct-engine plans (no scheduler), 16-token pages, 2048-token prefill chunks, logits sha256 per step.
 //!   rt_b1_gates bench <ckpt>    dev aid: restore the 32k prefix of an existing store with several worker counts
@@ -14,7 +16,10 @@ mod direct;
 use direct::{hex, Direct, Res, Seq};
 use rust_server::rt::discover::{discover, discover_weights, ModelDesc};
 use rust_server::rt::engine::{Engine, ExecutorKind, PoolConfig};
-use rust_server::rt::scheduler::driver::{BlockRecord, PersistSink, StateRecord};
+use rust_server::rt::determinism::Mode;
+use rust_server::rt::policy::LruPolicy;
+use rust_server::rt::scheduler::driver::{spawn_full, BlockRecord, PersistSink, Persistence, StateRecord};
+use rust_server::rt::scheduler::{Request, RequestSampling, SchedulerConfig};
 use rust_server::rt::store::kv_tier::KvTierConfig;
 use rust_server::rt::store::receipts::ReceiptLog;
 use rust_server::rt::store::ssd::{chain_hashes, check_root, log_restore, PrefixReport, SsdSink, SsdTier};
@@ -29,15 +34,20 @@ const PT: usize = 16;
 const CHUNK: usize = 2048;
 const SALT: &[u8] = b"rt-b1-gate";
 const DECODE: usize = 16;
+const SNAPS: u32 = 40; // scheduler snapshot slots: the hybrid scheduler snapshots every block, so the SSD hit depth is bounded by this
 
 fn engine(dir: &Path, pages: usize) -> Res<(Engine, ModelDesc)> {
+    engine_s(dir, pages, 4)
+}
+
+fn engine_s(dir: &Path, pages: usize, snaps: u32) -> Res<(Engine, ModelDesc)> {
     let model = discover(dir)?;
     let weights = discover_weights(dir)?;
     let pool = PoolConfig {
         page_tokens: PT as u32,
         page_count: pages as u32,
         host_page_count: 0,
-        snapshot_count: 4,
+        snapshot_count: snaps,
         max_in_flight: 2,
         executor: ExecutorKind::Mlx,
     };
@@ -345,6 +355,87 @@ async fn bench(dir: &Path) -> Res<()> {
     Ok(())
 }
 
+/// End-to-end through the real scheduler: run 1 recomputes and persists (write-behind SsdSink via
+/// Persistence), run 2 is a fresh engine whose prefix is loaded from the SSD tier through
+/// Persistence.restore (adopt_block -> trie -> pages), then decodes. Final-row logits sha256 per step must match.
+async fn sched(dir: &Path) -> Res<()> {
+    let all = prompt("LC8k")?;
+    let ids: Vec<u32> = all[..6200].to_vec(); // 6144 = 3 chunks + a 56-token tail
+    let pages = 2 * (ids.len() + DECODE + 64) / PT + 16;
+    let root = fresh_root("sched")?;
+    let mk = |model: &ModelDesc| SchedulerConfig {
+        page_tokens: PT as u32,
+        page_count: pages as u32,
+        snapshot_count: SNAPS,
+        vocab_size: model.vocab_size,
+        has_recurrent: model.has_recurrent(),
+        mode: Mode::Deterministic,
+        max_running: 2,
+        max_seqs_per_step: 2,
+        token_budget: CHUNK as u32,
+        prefill_chunk: CHUNK as u32,
+        prefix_cache: true,
+    };
+    let req = || Request {
+        id: 1,
+        prompt: ids.clone(),
+        max_new_tokens: DECODE as u32,
+        sampling: RequestSampling::Greedy,
+        stop_tokens: vec![],
+        cache_salt: SALT.to_vec(),
+    };
+    type Taps = Arc<Mutex<Vec<String>>>;
+    let tap = |t: &Taps| -> rust_server::rt::scheduler::driver::LogitsTap {
+        let t = t.clone();
+        Box::new(move |_id, l| t.lock().expect("tap").push(sha_logits(&Some(l.to_vec()))))
+    };
+    // Run 1: recompute, persistence on.
+    let t1: Taps = Arc::new(Mutex::new(Vec::new()));
+    let (c1, stats1) = {
+        let (e, model) = engine_s(dir, pages, SNAPS)?;
+        let e = Arc::new(e);
+        let tier = Arc::new(SsdTier::open(&root, tier_cfg(&e, &model)?)?);
+        let sink = SsdSink::start(tier.clone(), Some(tier_receipts(&tier)?))?;
+        let p = Persistence { restore: Vec::new(), sink: Box::new(sink) };
+        let (h, task, _) = spawn_full(e.clone(), mk(&model), Box::new(LruPolicy::new()), Some(p), Some(tap(&t1)))?;
+        let c = h.generate(req()).await?;
+        drop(h);
+        task.await??;
+        (c, tier.stats())
+    };
+    // Run 2: fresh engine (nothing resident), prefix from the SSD tier.
+    let t2: Taps = Arc::new(Mutex::new(Vec::new()));
+    let (e, model) = engine_s(dir, pages, SNAPS)?;
+    let e = Arc::new(e);
+    let tier = Arc::new(SsdTier::open(&root, tier_cfg(&e, &model)?)?.with_nocache(true));
+    let (blocks, rep) = tier.load_prefix(&ids, SALT)?;
+    log_receipt(&tier, &ids, &rep)?;
+    let usable = rep.usable_blocks;
+    let sink = SsdSink::start(tier.clone(), Some(tier_receipts(&tier)?))?;
+    let p = Persistence { restore: blocks, sink: Box::new(sink) };
+    let (h, task, rr) = spawn_full(e.clone(), mk(&model), Box::new(LruPolicy::new()), Some(p), Some(tap(&t2)))?;
+    let c2 = h.generate(req()).await?;
+    drop(h);
+    task.await??;
+    let (l1, l2) = (t1.lock().expect("t1").clone(), t2.lock().expect("t2").clone());
+    let tail_equal = l2.len() <= l1.len() && !l2.is_empty() && l1[l1.len() - l2.len()..] == l2[..];
+    let pass = c1.tokens == c2.tokens
+        && c1.prefix_hit_tokens == 0
+        && usable > 0
+        && c2.prefix_hit_tokens as usize == usable * PT
+        && rr.adopted as usize == usable
+        && rep.rejected.is_empty()
+        && tail_equal
+        && l2.len() >= DECODE; // suffix prefill steps + (DECODE - 1) decode steps
+    println!("{}", json!({"gate": "sched", "pass": pass, "tokens_equal": c1.tokens == c2.tokens,
+                          "prefix_hit_tokens": [c1.prefix_hit_tokens, c2.prefix_hit_tokens], "usable_blocks": usable,
+                          "adopted": rr.adopted, "with_state": rr.with_state, "refused": rr.refused,
+                          "steps": [l1.len(), l2.len()], "logits_tail_equal": tail_equal,
+                          "logits_sha256_restored": l2, "ssd_bytes": stats1.total_bytes, "restore": report_json(&rep),
+                          "label": "LIVE-MEASURED"}));
+    if pass { Ok(()) } else { Err("sched gate failed".into()) }
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -353,7 +444,8 @@ async fn main() {
         (Some("corrupt"), Some(d)) => corrupt(Path::new(d)).await,
         (Some("restore"), Some(d)) => restore(Path::new(d)).await,
         (Some("bench"), Some(d)) => bench(Path::new(d)).await,
-        _ => Err("usage: rt_b1_gates (eid|corrupt|restore|bench) <ckpt>".into()),
+        (Some("sched"), Some(d)) => sched(Path::new(d)).await,
+        _ => Err("usage: rt_b1_gates (eid|corrupt|restore|sched|bench) <ckpt>".into()),
     };
     if let Err(e) = r {
         eprintln!("error: {e}");

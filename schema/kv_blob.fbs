@@ -32,7 +32,7 @@ struct KvSlotDesc {
 }
 
 table KvBlockBlob {
-  version: uint16 = 1;
+  version: uint16 = 1;  // 2 = explicit element dtype (page_dtype)
   model_digest: [ubyte];
   layout_digest: [ubyte];
   block_hash: [ubyte];
@@ -48,6 +48,7 @@ table KvBlockBlob {
   page_digest: [ubyte];
   page_f32_le: [ubyte];
   receipt_digest: [ubyte];
+  page_dtype: uint32;   // RT_DTYPE_F32 = 1, RT_DTYPE_BF16 = 2; payload bytes are page_f32_le (name kept for compatibility)
 }
 
 table KvStateBlob {
@@ -58,6 +59,7 @@ table KvStateBlob {
   snapshot_floats: uint64;
   state_digest: [ubyte];
   state_f32_le: [ubyte];
+  state_dtype: uint32;
 }
 
 root_type KvBlockBlob;

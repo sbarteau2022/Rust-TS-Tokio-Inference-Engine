@@ -274,6 +274,7 @@ pub struct SchedulerCore {
     next_plan_id: u64,
     stats: SchedStats,
     persist: bool,
+    emit_logits: bool,
     io: Vec<IoAction>,
     /// L1 typed trie (never authorizes reuse; see ctx_trie).
     trie: ContextTrie,
@@ -353,6 +354,7 @@ impl SchedulerCore {
             next_plan_id: 1,
             stats: SchedStats::default(),
             persist: false,
+            emit_logits: false,
             io: Vec::new(),
             trie: ContextTrie::new(),
             paths: BTreeMap::new(),
@@ -376,6 +378,11 @@ impl SchedulerCore {
 
     pub fn step_budget(&self) -> StepBudget {
         self.step_budget
+    }
+
+    /// Ask the engine for the final-row logits of every sequence of every step (evidence runs; off by default).
+    pub fn set_emit_logits(&mut self, on: bool) {
+        self.emit_logits = on;
     }
 
     /// Emit [`IoAction`]s for newly cached blocks and boundary states.
@@ -985,7 +992,7 @@ impl SchedulerCore {
                 snapshot_out: out,
                 sample,
                 drafts: Vec::new(),
-                emit_logits: false,
+                emit_logits: self.emit_logits,
                 embed_spans: Vec::new(),
             });
             entries.push(InFlightEntry { seq_id: seq.req.id, query_len: q, out });
@@ -1341,7 +1348,7 @@ pub mod driver {
         pub refused: u64,
     }
 
-    fn restore_blocks(core: &mut SchedulerCore, engine: &Engine, blocks: Vec<RestoredBlock>) -> Result<RestoreReport, SchedError> {
+    pub fn restore_blocks(core: &mut SchedulerCore, engine: &Engine, blocks: Vec<RestoredBlock>) -> Result<RestoreReport, SchedError> {
         let mut rep = RestoreReport { offered: blocks.len() as u64, ..RestoreReport::default() };
         for b in blocks {
             // Recompute the identity before taking any engine slot.
@@ -1370,7 +1377,7 @@ pub mod driver {
         Ok(rep)
     }
 
-    fn drain_io(core: &mut SchedulerCore, engine: &Engine, sink: &mut dyn PersistSink) -> Result<(), SchedError> {
+    pub fn drain_io(core: &mut SchedulerCore, engine: &Engine, sink: &mut dyn PersistSink) -> Result<(), SchedError> {
         for a in core.take_io() {
             match a {
                 IoAction::PersistBlock { hash, parent, block_index, tokens, salt, page, node } => {
@@ -1409,6 +1416,22 @@ pub mod driver {
         persistence: Option<Persistence>,
     ) -> Result<(SchedulerHandle, tokio::task::JoinHandle<Result<SchedStats, SchedError>>, RestoreReport), SchedError>
     {
+        spawn_full(engine, cfg, policy, persistence, None)
+    }
+
+    /// Receives `(seq_id, final-row logits)` for every sequence of every step (evidence runs).
+    pub type LogitsTap = Box<dyn FnMut(u64, &[f32]) + Send>;
+
+    /// [`spawn_with`] plus an optional logits tap (turns `emit_logits` on for every step).
+    #[allow(clippy::type_complexity)]
+    pub fn spawn_full(
+        engine: Arc<Engine>,
+        cfg: SchedulerConfig,
+        policy: Box<dyn PagePolicy>,
+        persistence: Option<Persistence>,
+        mut tap: Option<LogitsTap>,
+    ) -> Result<(SchedulerHandle, tokio::task::JoinHandle<Result<SchedStats, SchedError>>, RestoreReport), SchedError>
+    {
         let caps = *engine.caps();
         if caps.page_tokens != cfg.page_tokens || caps.page_count != cfg.page_count
             || caps.snapshot_count != cfg.snapshot_count
@@ -1421,6 +1444,7 @@ pub mod driver {
             .alloc_snapshots(cfg.snapshot_count)
             .map_err(|e| SchedError(format!("alloc snapshots: {e}")))?;
         let mut core = SchedulerCore::new(cfg, pages, snaps, policy)?;
+        core.set_emit_logits(tap.is_some());
         let mut report = RestoreReport::default();
         let mut sink = match persistence {
             Some(p) => {
@@ -1445,6 +1469,13 @@ pub mod driver {
                 match core.next_step()? {
                     Some(plan) => {
                         let out = engine.run(&plan).await.map_err(|e| SchedError(format!("engine: {e}")))?;
+                        if let Some(t) = tap.as_mut() {
+                            for sq in &out.seqs {
+                                if let Some(l) = &sq.logits {
+                                    t(sq.seq_id, l);
+                                }
+                            }
+                        }
                         let results: Vec<SeqResult> = out
                             .seqs
                             .iter()

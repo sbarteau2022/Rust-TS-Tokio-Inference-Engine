@@ -382,10 +382,6 @@ pub struct Engine {
     completions: Arc<Completions>,
     abandoned: Mutex<Vec<Abandoned>>,
     caps: abi::rt_engine_caps,
-    /// Bytes per element of the pool's pages and snapshots (2 = bfloat16, 4 = f32). `caps.*_bytes` count
-    /// bytes of the pool dtype, while `read_page`/`write_page` use one f32 per element (B1: derived from the
-    /// KV slot layout, since the caps do not carry the dtype).
-    elem_bytes: u64,
     vocab_size: u32,
     /// Descriptor (layers array, manifest CString) the engine was created
     /// from. Boxed so its address is stable; kept for the engine's lifetime
@@ -461,7 +457,6 @@ impl Engine {
             completions,
             abandoned: Mutex::new(Vec::new()),
             caps: abi::rt_engine_caps::default(),
-            elem_bytes: 4,
             vocab_size: model.vocab_size,
             _model: raw_model,
         };
@@ -471,12 +466,6 @@ impl Engine {
         let status = unsafe { abi::rt_engine_describe(engine.ptr.as_ptr(), &mut caps, &mut err) };
         check(status, &err)?;
         engine.caps = caps;
-        let slot_floats: u64 = engine
-            .kv_slots()?
-            .iter()
-            .map(|d| 2 * u64::from(caps.page_tokens) * u64::from(d.kv_heads) * u64::from(d.head_dim))
-            .sum();
-        engine.elem_bytes = if slot_floats > 0 && caps.page_bytes == 2 * slot_floats { 2 } else { 4 };
         Ok(engine)
     }
 
@@ -803,14 +792,32 @@ impl Engine {
         Ok(out)
     }
 
-    /// Elements (one f32 each at the `read_page`/`write_page` boundary) in one page.
-    pub fn page_floats(&self) -> usize {
-        (self.caps.page_bytes / self.elem_bytes) as usize
+    /// Bytes per element of a `RT_DTYPE_*` (F32 4, BF16/F16 2).
+    pub fn dtype_size(dtype: u32) -> u64 {
+        match dtype {
+            abi::RT_DTYPE_BF16 | abi::RT_DTYPE_F16 => 2,
+            _ => 4,
+        }
     }
 
-    /// Elements in one recurrent snapshot (same element width as the pages).
+    /// Element dtype of the pool's KV pages (`caps.page_dtype`).
+    pub fn page_dtype(&self) -> u32 {
+        self.caps.page_dtype
+    }
+
+    /// Element dtype of the pool's recurrent-state snapshots (`caps.snapshot_dtype`).
+    pub fn snapshot_dtype(&self) -> u32 {
+        self.caps.snapshot_dtype
+    }
+
+    /// Elements (one f32 each at the `read_page`/`write_page` boundary) in one page.
+    pub fn page_floats(&self) -> usize {
+        (self.caps.page_bytes / Self::dtype_size(self.caps.page_dtype)) as usize
+    }
+
+    /// Elements in one recurrent snapshot.
     pub fn snapshot_floats(&self) -> usize {
-        (self.caps.snapshot_bytes / self.elem_bytes) as usize
+        (self.caps.snapshot_bytes / Self::dtype_size(self.caps.snapshot_dtype)) as usize
     }
 
     /// Copy one unpinned page out (engine float layout, `caps.page_bytes`).
@@ -840,6 +847,42 @@ impl Engine {
             unsafe { abi::rt_snapshot_read(self.ptr.as_ptr(), snap, out.as_mut_ptr(), out.len() as u64, &mut err) };
         check(status, &err)?;
         Ok(out)
+    }
+
+    /// Native-dtype copy of one page out (`caps.page_bytes` bytes, no conversion).
+    pub fn read_page_raw(&self, page: abi::rt_page_ref) -> Result<Vec<u8>, EngineError> {
+        let mut out = vec![0u8; self.caps.page_bytes as usize];
+        let mut err = abi::rt_error::default();
+        // SAFETY: `out` holds exactly `len` bytes; live engine.
+        let status = unsafe { abi::rt_page_read_raw(self.ptr.as_ptr(), page, out.as_mut_ptr(), out.len() as u64, &mut err) };
+        check(status, &err)?;
+        Ok(out)
+    }
+
+    /// Native-dtype overwrite of one unpinned page (`data.len() == caps.page_bytes`).
+    pub fn write_page_raw(&self, page: abi::rt_page_ref, data: &[u8]) -> Result<(), EngineError> {
+        let mut err = abi::rt_error::default();
+        // SAFETY: `data` is a valid slice of `len` bytes; live engine.
+        let status = unsafe { abi::rt_page_write_raw(self.ptr.as_ptr(), page, data.as_ptr(), data.len() as u64, &mut err) };
+        check(status, &err)
+    }
+
+    /// Native-dtype copy of one snapshot out (`caps.snapshot_bytes` bytes).
+    pub fn read_snapshot_raw(&self, snap: abi::rt_snapshot_ref) -> Result<Vec<u8>, EngineError> {
+        let mut out = vec![0u8; self.caps.snapshot_bytes as usize];
+        let mut err = abi::rt_error::default();
+        // SAFETY: `out` holds exactly `len` bytes; live engine.
+        let status = unsafe { abi::rt_snapshot_read_raw(self.ptr.as_ptr(), snap, out.as_mut_ptr(), out.len() as u64, &mut err) };
+        check(status, &err)?;
+        Ok(out)
+    }
+
+    /// Native-dtype overwrite of one unpinned snapshot (`data.len() == caps.snapshot_bytes`).
+    pub fn write_snapshot_raw(&self, snap: abi::rt_snapshot_ref, data: &[u8]) -> Result<(), EngineError> {
+        let mut err = abi::rt_error::default();
+        // SAFETY: `data` is a valid slice of `len` bytes; live engine.
+        let status = unsafe { abi::rt_snapshot_write_raw(self.ptr.as_ptr(), snap, data.as_ptr(), data.len() as u64, &mut err) };
+        check(status, &err)
     }
 
     /// Overwrite one unpinned snapshot. `data.len()` must equal [`snapshot_floats`](Self::snapshot_floats).
