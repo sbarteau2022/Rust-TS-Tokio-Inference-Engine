@@ -1,0 +1,136 @@
+{"schema":"rt-m1-row-invariance-v1","smoke":false,"arch":"applegpu_g17s","mlx_version_numeric":32005}
+{"gate":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=1024","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=1024","M":1,"t_us":77.81,"t_base_us":74.90,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=1024","M":2,"t_us":91.39,"t_base_us":90.92,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=1024","M":4,"t_us":108.96,"t_base_us":106.48,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=1024","M":8,"t_us":162.55,"t_base_us":165.05,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=1024","M":16,"t_us":266.86,"t_base_us":296.66,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=1024","M":32,"t_us":474.78,"t_base_us":562.34,"base":"paged_sdpa_grouped"}
+{"gate":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=8192","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=8192","M":1,"t_us":124.58,"t_base_us":120.49,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=8192","M":2,"t_us":204.70,"t_base_us":203.77,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=8192","M":4,"t_us":360.38,"t_base_us":361.59,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=8192","M":8,"t_us":663.85,"t_base_us":676.43,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=8192","M":16,"t_us":1268.58,"t_base_us":1311.71,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=8192","M":32,"t_us":2514.12,"t_base_us":2629.45,"base":"paged_sdpa_grouped"}
+{"gate":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=32768","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=32768","M":1,"t_us":333.42,"t_base_us":312.26,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=32768","M":2,"t_us":623.84,"t_base_us":630.24,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=32768","M":4,"t_us":1195.61,"t_base_us":1201.99,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=32768","M":8,"t_us":2360.73,"t_base_us":2390.70,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=32768","M":16,"t_us":4673.55,"t_base_us":4768.86,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=32768","M":32,"t_us":9298.35,"t_base_us":9499.48,"base":"paged_sdpa_grouped"}
+{"gate":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=1024","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=1024","M":1,"t_us":42.11,"t_base_us":40.64,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=1024","M":2,"t_us":52.16,"t_base_us":53.28,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=1024","M":4,"t_us":74.52,"t_base_us":74.16,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=1024","M":8,"t_us":134.61,"t_base_us":132.82,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=1024","M":16,"t_us":214.94,"t_base_us":229.82,"base":"paged_sdpa_grouped"}
+{"sweep":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=1024","M":32,"t_us":370.48,"t_base_us":415.45,"base":"paged_sdpa_grouped"}
+{"gate":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=8192","unsupported":true}
+{"gate":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=32768","unsupported":true}
+{"gate":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[248320,2048]","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[248320,2048]","M":1,"t_us":868.43,"t_base_us":708.77,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[248320,2048]","M":2,"t_us":949.76,"t_base_us":823.67,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[248320,2048]","M":4,"t_us":1818.64,"t_base_us":794.98,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[248320,2048]","M":8,"t_us":3625.36,"t_base_us":820.31,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[248320,2048]","M":16,"t_us":7221.25,"t_base_us":1409.01,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[248320,2048]","M":32,"t_us":17056.15,"t_base_us":1693.36,"base":"mlx_qmm_Mrow"}
+{"gate":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[2048,2048]","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[2048,2048]","M":1,"t_us":15.24,"t_base_us":12.48,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[2048,2048]","M":2,"t_us":18.08,"t_base_us":16.00,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[2048,2048]","M":4,"t_us":24.60,"t_base_us":16.39,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[2048,2048]","M":8,"t_us":37.41,"t_base_us":16.70,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[2048,2048]","M":16,"t_us":65.52,"t_base_us":16.65,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[2048,2048]","M":32,"t_us":110.08,"t_base_us":31.98,"base":"mlx_qmm_Mrow"}
+{"gate":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[512,2048]","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[512,2048]","M":1,"t_us":12.82,"t_base_us":10.23,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[512,2048]","M":2,"t_us":13.39,"t_base_us":10.76,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[512,2048]","M":4,"t_us":15.87,"t_base_us":10.72,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[512,2048]","M":8,"t_us":19.16,"t_base_us":11.03,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[512,2048]","M":16,"t_us":24.77,"t_base_us":10.62,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[512,2048]","M":32,"t_us":35.73,"t_base_us":28.03,"base":"mlx_qmm_Mrow"}
+{"gate":true,"op":"qmv_rows","shape":"x[M,512] w4g64[2048,512]","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,512] w4g64[2048,512]","M":1,"t_us":13.09,"t_base_us":10.46,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,512] w4g64[2048,512]","M":2,"t_us":13.65,"t_base_us":10.87,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,512] w4g64[2048,512]","M":4,"t_us":16.58,"t_base_us":11.47,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,512] w4g64[2048,512]","M":8,"t_us":20.18,"t_base_us":18.46,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,512] w4g64[2048,512]","M":16,"t_us":25.82,"t_base_us":17.82,"base":"mlx_qmm_Mrow"}
+{"sweep":true,"op":"qmv_rows","shape":"x[M,512] w4g64[2048,512]","M":32,"t_us":45.67,"t_base_us":19.57,"base":"mlx_qmm_Mrow"}
+
+GATE (row r of M-row call bitwise equal to M=1, every M in 1..32)
+op                     shape                                                 tested  verdict
+paged_sdpa_rows        q[16,M,D=256] paged-pool N=1024                           32  PASS
+paged_sdpa_rows        q[16,M,D=256] paged-pool N=8192                           32  PASS
+paged_sdpa_rows        q[16,M,D=256] paged-pool N=32768                          32  PASS
+paged_sdpa_rows        q[16,M,D=128] paged-pool N=1024                           32  PASS
+qmv_rows               x[M,2048] w4g64[248320,2048]                              32  PASS
+qmv_rows               x[M,2048] w4g64[2048,2048]                                32  PASS
+qmv_rows               x[M,2048] w4g64[512,2048]                                 32  PASS
+qmv_rows               x[M,512] w4g64[2048,512]                                  32  PASS
+
+SWEEP (us per call, chained, ABBA-averaged). base = non-invariant comparator
+paged_sdpa_rows | q[16,M,D=256] paged-pool N=1024 | base=paged_sdpa_grouped
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1       77.8       1.00         74.9         1.04
+     2       91.4       1.17         90.9         1.01
+     4      109.0       1.40        106.5         1.02
+     8      162.6       2.09        165.1         0.98
+    16      266.9       3.43        296.7         0.90
+    32      474.8       6.10        562.3         0.84
+paged_sdpa_rows | q[16,M,D=256] paged-pool N=8192 | base=paged_sdpa_grouped
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1      124.6       1.00        120.5         1.03
+     2      204.7       1.64        203.8         1.00
+     4      360.4       2.89        361.6         1.00
+     8      663.8       5.33        676.4         0.98
+    16     1268.6      10.18       1311.7         0.97
+    32     2514.1      20.18       2629.4         0.96
+paged_sdpa_rows | q[16,M,D=256] paged-pool N=32768 | base=paged_sdpa_grouped
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1      333.4       1.00        312.3         1.07
+     2      623.8       1.87        630.2         0.99
+     4     1195.6       3.59       1202.0         0.99
+     8     2360.7       7.08       2390.7         0.99
+    16     4673.5      14.02       4768.9         0.98
+    32     9298.4      27.89       9499.5         0.98
+paged_sdpa_rows | q[16,M,D=128] paged-pool N=1024 | base=paged_sdpa_grouped
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1       42.1       1.00         40.6         1.04
+     2       52.2       1.24         53.3         0.98
+     4       74.5       1.77         74.2         1.00
+     8      134.6       3.20        132.8         1.01
+    16      214.9       5.10        229.8         0.94
+    32      370.5       8.80        415.5         0.89
+qmv_rows | x[M,2048] w4g64[248320,2048] | base=mlx_qmm_Mrow
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1      868.4       1.00        708.8         1.23
+     2      949.8       1.09        823.7         1.15
+     4     1818.6       2.09        795.0         2.29
+     8     3625.4       4.17        820.3         4.42
+    16     7221.3       8.32       1409.0         5.13
+    32    17056.2      19.64       1693.4        10.07
+qmv_rows | x[M,2048] w4g64[2048,2048] | base=mlx_qmm_Mrow
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1       15.2       1.00         12.5         1.22
+     2       18.1       1.19         16.0         1.13
+     4       24.6       1.61         16.4         1.50
+     8       37.4       2.45         16.7         2.24
+    16       65.5       4.30         16.7         3.93
+    32      110.1       7.22         32.0         3.44
+qmv_rows | x[M,2048] w4g64[512,2048] | base=mlx_qmm_Mrow
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1       12.8       1.00         10.2         1.25
+     2       13.4       1.04         10.8         1.24
+     4       15.9       1.24         10.7         1.48
+     8       19.2       1.49         11.0         1.74
+    16       24.8       1.93         10.6         2.33
+    32       35.7       2.79         28.0         1.27
+qmv_rows | x[M,512] w4g64[2048,512] | base=mlx_qmm_Mrow
+     M       t(M)  t(M)/t(1)      base(M)       t/base
+     1       13.1       1.00         10.5         1.25
+     2       13.7       1.04         10.9         1.26
+     4       16.6       1.27         11.5         1.44
+     8       20.2       1.54         18.5         1.09
+    16       25.8       1.97         17.8         1.45
+    32       45.7       3.49         19.6         2.33

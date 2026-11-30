@@ -55,4 +55,13 @@ mlx::core::array paged_sdpa_grouped(const mlx::core::array& q, const mlx::core::
                                     const mlx::core::array& new_v, const PagedKvView& kv, float scale,
                                     const std::string& arch, mlx::core::StreamOrDevice s = {});
 
+// M1 row-sharing: q [Hq, M, D], new_k/new_v [Hkv, M, D] (the M new tokens), 1 <= M <= 32. One kernel pass over the
+// paged K/V serves all M rows; row r attends keys [0, ctx + r] and is bitwise equal to the M = 1 paged_sdpa call
+// (ctx + r cached tokens + 1 new token) because `blocks` is chosen from ctx alone (select at N = ctx + 1, L = 1) and
+// every row accumulates over the same split sequence. Requires that selection to be the 2-pass vector kernel
+// (throws std::invalid_argument otherwise). Not wired into the engine. Returns [Hq, M, D] bf16.
+mlx::core::array paged_sdpa_rows(const mlx::core::array& q, const mlx::core::array& new_k,
+                                 const mlx::core::array& new_v, const PagedKvView& kv, float scale,
+                                 const std::string& arch, mlx::core::StreamOrDevice s = {});
+
 }  // namespace rt

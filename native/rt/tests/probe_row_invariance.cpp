@@ -10,7 +10,7 @@
 // Also emits a cost record per op at M = 4 and 8: wall time of one M-row call vs M repeated M = 1 calls
 // (chained, one eval per sample). Measurement only: no engine behaviour is touched.
 //
-// Usage: probe_row_invariance [--smoke] [--no-cost]        Output: JSON lines, then a summary table.
+// Usage: probe_row_invariance [--smoke] [--no-cost] [--rows-only]   (--rows-only: only the M1 row-sharing gates A and B)        Output: JSON lines, then a summary table.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "rt_paged_sdpa.h"
+#include "rt_qmv_rows.h"
 
 namespace mx = mlx::core;
 using clk = std::chrono::steady_clock;
@@ -39,7 +40,7 @@ constexpr int kMaxM = 32;
 constexpr int kH = 2048, kInter = 512, kExperts = 256, kTopK = 8, kVocab = 248320;
 constexpr int kHq = 16, kHkv = 2, kD = 256, kP = 16;
 
-bool g_smoke = false, g_cost = true;
+bool g_smoke = false, g_cost = true, g_rows_only = false;
 std::string g_arch;
 
 // ---- bit-level comparison -------------------------------------------------------------------
@@ -361,6 +362,147 @@ void elementwise_ops(const mx::array& scores_all) {
     }
 }
 
+// ---- M1 cycle 1: row-sharing gates (A: paged_sdpa_rows, B: qmv_rows) ----------------------------------------
+// Gate sweep: row r of the M-row call vs the M = 1 call for EVERY M in 1..32; cost sweep M in {1,2,4,8,16,32}.
+const int kSweep[] = {1, 2, 4, 8, 16, 32};
+struct GateRow { std::string op, shape; std::vector<int> bad; int tested = 0; int64_t max_ulp = 0; bool supported = true; };
+std::vector<GateRow> g_gate;
+struct SweepRow { std::string op, shape; std::map<int, double> t; std::map<int, double> t_base; std::string base_name; };
+std::vector<SweepRow> g_sweep;
+
+void gate_op(const Op& op) {
+    GateRow gr{op.op, op.shape, {}, 0, 0, true};
+    std::vector<Bits> refs;
+    for (int r = 0; r < kMaxM; ++r) refs.push_back(get_bits(op.ref(r)));
+    for (int M = 1; M <= kMaxM; ++M) {
+        if (!op.supported(M)) { gr.supported = false; continue; }
+        const Cmp c = compare_rows(get_bits(op.full(M)), refs, M);
+        ++gr.tested;
+        gr.max_ulp = std::max(gr.max_ulp, c.max_ulp);
+        if (!c.eq) {
+            gr.bad.push_back(M);
+            std::printf("{\"gate\":true,\"op\":\"%s\",\"shape\":\"%s\",\"M\":%d,\"bitwise_equal\":false,\"max_ulp\":%lld,"
+                        "\"first_diverging_row\":%d,\"elems_diverging\":%zu,\"elems_total\":%zu}\n",
+                        op.op.c_str(), op.shape.c_str(), M, (long long)c.max_ulp, c.first_row, c.n_diff, c.n_total);
+        }
+    }
+    std::printf("{\"gate\":true,\"op\":\"%s\",\"shape\":\"%s\",\"Ms_tested\":%d,\"Ms_diverging\":%zu,\"pass\":%s}\n",
+                op.op.c_str(), op.shape.c_str(), gr.tested, gr.bad.size(), (gr.bad.empty() && gr.tested > 0) ? "true" : "false");
+    std::fflush(stdout);
+    g_gate.push_back(std::move(gr));
+}
+
+// t(M) of op.full(M) and of the baseline base(M), ABBA-averaged against drift; baseline = e.g. grouped / MLX M-row.
+void sweep_op(const Op& op, const std::string& base_name, const std::function<mx::array(int)>& base) {
+    SweepRow sr{op.op, op.shape, {}, {}, base_name};
+    const int samples = g_smoke ? 3 : 15;
+    auto tm = [&](const std::function<mx::array(int)>& f, int M) {
+        return time_chain([&](std::vector<mx::array>& o) { o.push_back(f(M)); }, op.chain, samples);
+    };
+    for (int M : kSweep) {
+        if (g_smoke && M > 8) continue;
+        if (!op.supported(M)) continue;
+        const double a = tm(op.full, M);
+        const double b = base ? tm(base, M) : 0.0;
+        const double b2 = base ? tm(base, M) : 0.0;
+        const double a2 = tm(op.full, M);
+        sr.t[M] = (a + a2) / 2;
+        if (base) sr.t_base[M] = (b + b2) / 2;
+        std::printf("{\"sweep\":true,\"op\":\"%s\",\"shape\":\"%s\",\"M\":%d,\"t_us\":%.2f,\"t_base_us\":%.2f,\"base\":\"%s\"}\n",
+                    op.op.c_str(), op.shape.c_str(), M, sr.t[M], base ? sr.t_base[M] : 0.0, base_name.c_str());
+        std::fflush(stdout);
+    }
+    g_sweep.push_back(std::move(sr));
+}
+
+void rows_paged(int N, int D, int chain) {
+    const int T = N + kMaxM;
+    auto Kf = rnd({1, kHkv, T, D}), Vf = rnd({1, kHkv, T, D});
+    const int nb = (T + kP - 1) / kP, pages = nb + 2, page_floats = 2 * kP * kHkv * D;
+    std::vector<int> order(nb);
+    std::iota(order.begin(), order.end(), 0);
+    std::shuffle(order.begin(), order.end(), std::mt19937(uint32_t(N + D)));
+    std::vector<uint32_t> table(nb);
+    for (int b = 0; b < nb; ++b) table[b] = uint32_t(order[b] + 1);
+    std::vector<mx::bfloat16_t> pool(size_t(pages) * page_floats, mx::bfloat16_t(0.0f));
+    const auto* kp = Kf.data<mx::bfloat16_t>();
+    const auto* vp = Vf.data<mx::bfloat16_t>();
+    for (int t = 0; t < T; ++t)
+        for (int h = 0; h < kHkv; ++h) {
+            const size_t src = (size_t(h) * T + t) * D, page = table[t / kP], pos = t % kP;
+            std::memcpy(&pool[page * page_floats + (0 * kP + pos) * kHkv * D + size_t(h) * D], kp + src, D * sizeof(mx::bfloat16_t));
+            std::memcpy(&pool[page * page_floats + (1 * kP + pos) * kHkv * D + size_t(h) * D], vp + src, D * sizeof(mx::bfloat16_t));
+        }
+    auto pool_arr = std::make_shared<mx::array>(pool.data(), mx::Shape{pages, page_floats}, mx::bfloat16);
+    auto bt_arr = std::make_shared<mx::array>(table.data(), mx::Shape{nb}, mx::uint32);
+    mx::eval({*pool_arr, *bt_arr});
+    auto qs = std::make_shared<Slices>(Slices{rnd({kHq, kMaxM, D}), 1, {}});
+    auto Kn = std::make_shared<Slices>(Slices{mx::reshape(Kf, {kHkv, T, D}), 1, {}});
+    auto Vn = std::make_shared<Slices>(Slices{mx::reshape(Vf, {kHkv, T, D}), 1, {}});
+    auto view = [=](int ctx) {
+        return rt::PagedKvView{pool_arr.get(), bt_arr.get(), uint32_t(ctx), uint32_t(kP), uint32_t(page_floats), 0u};
+    };
+    const float scale = 1.0f / std::sqrt(float(D));
+    auto rowify3 = [](const mx::array& y, int M) { return mx::reshape(mx::transpose(y, {1, 0, 2}), {M, -1}); };
+    // M = 1 reference: the existing S1 paged_sdpa at ctx = N + r (what sequential decode runs).
+    auto ref = [=](int r) {
+        const auto sel = rt::paged_sdpa_select(g_arch, N + r + 1, kHq, kHkv, 1, D);
+        return rowify3(rt::paged_sdpa(qs->get(r, r + 1), Kn->get(N + r, N + r + 1), Vn->get(N + r, N + r + 1), view(N + r), scale, sel), 1);
+    };
+    const std::string shp = "q[16,M,D=" + std::to_string(D) + "] paged-pool N=" + std::to_string(N);
+    Op rows{"paged_sdpa_rows", shp,
+            [=](int M) { return rowify3(rt::paged_sdpa_rows(qs->get(0, M), Kn->get(N, N + M), Vn->get(N, N + M), view(N), scale, g_arch), M); },
+            ref,
+            [=](int) {
+                const auto sel = rt::paged_sdpa_select(g_arch, N + 1, kHq, kHkv, 1, D);
+                return sel.kind == rt::PagedSdpaSelect::kVector2Pass;
+            }};
+    rows.chain = chain;
+    if (!rows.supported(1)) {
+        std::printf("{\"gate\":true,\"op\":\"paged_sdpa_rows\",\"shape\":\"%s\",\"unsupported\":true}\n", shp.c_str());
+        return;
+    }
+    gate_op(rows);
+    auto grouped = [=](int M) {
+        return rowify3(rt::paged_sdpa_grouped(qs->get(0, M), Kn->get(N, N + M), Vn->get(N, N + M), view(N), scale, g_arch), M);
+    };
+    sweep_op(rows, "paged_sdpa_grouped", grouped);
+}
+
+// B: qmv_rows vs MLX quantized_matmul (M = 1 reference; baseline for cost = MLX non-invariant M-row call).
+void rows_qmm(int K, int N, int chain) {
+    auto q = make_qw({}, N, K);
+    auto sl = std::make_shared<Slices>(Slices{rnd({kMaxM, K}), 0, {}});
+    auto mlx_f = [q, sl](int r0, int r1) { return mx::quantized_matmul(sl->get(r0, r1), q.w, q.s, q.b, true, 64, 4, "affine"); };
+    Op op{"qmv_rows", "x[M," + std::to_string(K) + "] w4g64[" + std::to_string(N) + "," + std::to_string(K) + "]",
+          [q, sl](int M) { return rt::qmv_rows(sl->get(0, M), q.w, q.s, q.b); },
+          [mlx_f](int r) { return mlx_f(r, r + 1); }};
+    op.chain = chain;
+    gate_op(op);
+    sweep_op(op, "mlx_qmm_Mrow", [mlx_f](int M) { return mlx_f(0, M); });
+}
+
+void rows_summary() {
+    std::printf("\nGATE (row r of M-row call bitwise equal to M=1, every M in 1..32)\n");
+    std::printf("%-22s %-52s %7s  %s\n", "op", "shape", "tested", "verdict");
+    for (const auto& g : g_gate) {
+        std::string v = g.tested == 0 ? "UNSUPPORTED" : g.bad.empty() ? "PASS" : "FAIL at M=";
+        for (int m : g.bad) v += std::to_string(m) + ",";
+        std::printf("%-22s %-52s %7d  %s\n", g.op.c_str(), g.shape.c_str(), g.tested, v.c_str());
+    }
+    std::printf("\nSWEEP (us per call, chained, ABBA-averaged). base = non-invariant comparator\n");
+    for (const auto& s : g_sweep) {
+        std::printf("%s | %s | base=%s\n  %4s %10s %10s %12s %12s\n", s.op.c_str(), s.shape.c_str(), s.base_name.c_str(), "M", "t(M)",
+                    "t(M)/t(1)", "base(M)", "t/base");
+        const double t1 = s.t.count(1) ? s.t.at(1) : 0;
+        for (const auto& kv : s.t) {
+            const double b = s.t_base.count(kv.first) ? s.t_base.at(kv.first) : 0;
+            std::printf("  %4d %10.1f %10.2f %12.1f %12.2f\n", kv.first, kv.second, t1 > 0 ? kv.second / t1 : 0.0, b,
+                        b > 0 ? kv.second / b : 0.0);
+        }
+    }
+}
+
 // ---- summary ---------------------------------------------------------------------------------
 void summary() {
     std::printf("\nSUMMARY (= bitwise equal to M=1 rows, X(ulp)@row = first diverging row, '-' not run, 'n/a' unsupported)\n");
@@ -395,6 +537,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--smoke") g_smoke = true;
         if (std::string(argv[i]) == "--no-cost") g_cost = false;
+        if (std::string(argv[i]) == "--rows-only") g_rows_only = true;
     }
     const auto& info = mx::device_info(mx::Device::gpu);
     auto it = info.find("architecture");
@@ -416,6 +559,22 @@ int main(int argc, char** argv) {
     auto inds = mx::slice(mx::argpartition(gates, kExperts - kTopK, -1), {0, kExperts - kTopK}, {kMaxM, kExperts});
     inds.eval();
 
+    auto run_rows = [&] {
+        // ROWS_ONLY=<comma list of tags> restricts the sweep (tags: sdpa256, sdpa128, lm, q2048, q512, k512); default all.
+        const char* only = std::getenv("ROWS_ONLY");
+        auto want = [&](const char* tag) { return !only || std::string(only).find(tag) != std::string::npos; };
+        for (int D : {256, 128})
+            if (want(D == 256 ? "sdpa256" : "sdpa128"))
+                for (int N : g_smoke ? std::vector<int>{1024} : std::vector<int>{1024, 8192, 32768})
+                    if (!std::getenv("ROWS_N") || std::atoi(std::getenv("ROWS_N")) == N) rows_paged(N, D, 8);
+        if (want("lm")) rows_qmm(kH, kVocab, 4);  // lm_head
+        if (want("q2048")) rows_qmm(kH, kH, 16);
+        if (want("q512")) rows_qmm(kH, kInter, 16);
+        if (want("k512")) rows_qmm(kInter, kH, 16);
+        rows_summary();
+    };
+    if (g_rows_only) { run_rows(); return 0; }
+
     // C first (cheap), then A, then B.
     elementwise_ops(scores);
     qmm_op(kH, kH, 16);
@@ -430,5 +589,6 @@ int main(int argc, char** argv) {
         paged_ops(N, 8);
     }
     summary();
+    run_rows();
     return 0;
 }

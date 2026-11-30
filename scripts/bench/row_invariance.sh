@@ -8,7 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 MLX_ROOT=vendor/mlx; OUT=${TMPDIR:-/tmp}/rt-tests; mkdir -p "$OUT" evidence/rt-m1
 clang++ -std=c++20 -O2 -Wall -Wextra -Werror -Inative/rt -isystem "$MLX_ROOT/include" \
-    native/rt/tests/probe_row_invariance.cpp native/rt/rt_paged_sdpa.cpp -o "$OUT/probe_row_invariance" \
+    native/rt/tests/probe_row_invariance.cpp native/rt/rt_paged_sdpa.cpp native/rt/rt_qmv_rows.cpp -o "$OUT/probe_row_invariance" \
     -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$(cd "$MLX_ROOT/lib" && pwd)" 2>&1 | grep -v "ld: warning" || true
 [ -x "$OUT/probe_row_invariance" ] || { echo "BUILD-FAILED"; exit 1; }
 
@@ -30,5 +30,5 @@ quiet
     echo "date_utc $(date -u +%FT%TZ)"; echo "os $(sw_vers | tr '\n' ' ')"; echo "cpu $(sysctl -n machdep.cpu.brand_string)"
     echo "power $(pmset -g batt | head -1)"; echo "loadavg $(sysctl -n vm.loadavg)"; echo "gpu_util_pct $(util)"
     echo "git $(git rev-parse --short HEAD) $(git branch --show-current)"; echo "cc $(clang++ --version | head -1)"
-} > evidence/rt-m1/row_invariance.env
-"$OUT/probe_row_invariance" "$@" 2>&1 | tee evidence/rt-m1/row_invariance.out
+} > "${ROW_ENV:-evidence/rt-m1/row_invariance.env}"
+"$OUT/probe_row_invariance" "$@" 2>&1 | tee "${ROW_OUT:-evidence/rt-m1/row_invariance.out}"
