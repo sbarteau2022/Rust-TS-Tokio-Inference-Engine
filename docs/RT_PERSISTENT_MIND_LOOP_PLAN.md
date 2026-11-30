@@ -40,5 +40,11 @@ Automaton
 End-to-end
 - T-E1 agent workload replay (multi-turn, tool calls, shared prefixes): makespan, P99 TBT, TTFT vs current baseline; all gates above green first (red suite blocks everything).
 
+## Amendment 2026-11-29: R3 decided (owner)
+Detent-style invariant verification, not a tie policy. Every kernel and selection choice on the verify path (S1V row groups, split counts, MLX matmul/SDPA path choice, quantized-matmul tiling) must be a function of the request alone, never of row count L or batch composition, so an L-row verify is bitwise equal to L sequential decode steps. Added tests:
+- T-V1 per-layer: verify rows vs sequential decode, bitwise, for L in 1..16 at ctx 1k/8k/32k (attention, GDN, MoE/quantized matmuls separately).
+- T-V2 engine: E-V upgraded to bitwise (spec on vs off identical logits sha256 per accepted token) on the 12 E-ID prompts.
+- T-V3 cost: invariant verify step time vs current S1V and vs L decode steps; speculation must still win at the measured acceptance rate.
+
 ## Order
 B1-B5 continue. Then: R3 decision (owner) -> T-L1/T-L2 -> automaton governors (T-G1..G3) -> objective test (T-G4) -> store/MCP tests (T-P2..P4) -> T-E1.
