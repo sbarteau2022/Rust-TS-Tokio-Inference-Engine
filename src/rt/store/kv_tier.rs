@@ -46,6 +46,10 @@ pub struct KvTierConfig {
     pub page_tokens: u32,
     pub page_floats: u64,
     pub snapshot_floats: u64,
+    /// Element dtype of stored pages (`RT_DTYPE_F32` or `RT_DTYPE_BF16`): the engine pool's own dtype (B1).
+    pub page_dtype: u32,
+    /// Element dtype of stored snapshots.
+    pub snapshot_dtype: u32,
     pub slots: Vec<rt_kv_slot_desc>,
     /// "none", "rope" or "tppe:arm=<a>:law=<l>" (the model's own scheme).
     pub position_contract: String,
@@ -130,8 +134,10 @@ impl KvTierConfig {
             model_digest: model_digest(model),
             layer_count: model.layers.len() as u32,
             page_tokens: caps.page_tokens,
-            page_floats: caps.page_bytes / 4,
-            snapshot_floats: caps.snapshot_bytes / 4,
+            page_floats: engine.page_floats() as u64,
+            snapshot_floats: engine.snapshot_floats() as u64,
+            page_dtype: engine.page_dtype(),
+            snapshot_dtype: engine.snapshot_dtype(),
             slots,
             position_contract,
             tppe_digest: model.tppe.as_ref().map(tppe_digest),
@@ -141,10 +147,12 @@ impl KvTierConfig {
     /// Identity of the page byte layout (a restore needs an exact match).
     pub fn layout_digest(&self) -> Digest {
         let mut h = Sha256::new();
-        h.update(b"rt-kv-layout-v1");
+        h.update(b"rt-kv-layout-v2");
         put_u32(&mut h, self.page_tokens);
         put_u64(&mut h, self.page_floats);
         put_u64(&mut h, self.snapshot_floats);
+        put_u32(&mut h, self.page_dtype);
+        put_u32(&mut h, self.snapshot_dtype);
         put_u64(&mut h, self.slots.len() as u64);
         for s in &self.slots {
             put_u64(&mut h, s.base_float);
@@ -156,6 +164,11 @@ impl KvTierConfig {
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
+        for d in [self.page_dtype, self.snapshot_dtype] {
+            if d != abi::RT_DTYPE_F32 && d != abi::RT_DTYPE_BF16 {
+                return Err(format!("unsupported stored dtype {d} (need RT_DTYPE_F32 or RT_DTYPE_BF16)"));
+            }
+        }
         if self.page_tokens == 0 || self.slots.is_empty() {
             return Err("KV tier needs page_tokens > 0 and at least one KV slot".into());
         }
@@ -748,6 +761,8 @@ mod tests {
             page_tokens: pt,
             page_floats: floats,
             snapshot_floats: 0,
+            page_dtype: abi::RT_DTYPE_F32,
+            snapshot_dtype: abi::RT_DTYPE_F32,
             slots,
             position_contract: "rope".into(),
             tppe_digest: None,

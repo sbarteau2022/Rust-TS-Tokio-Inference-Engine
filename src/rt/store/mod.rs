@@ -9,15 +9,19 @@
 //! - [`receipts`] local SQLite receipt log
 //! - [`SurrealSink`] write-behind [`PersistSink`] on its own thread
 //! - [`restore`]  load verified blocks for `driver::spawn_with`
+//! - [`ssd`]      B1 SSD KV tier: content-addressed page files, write-behind sink, Surreal-free parallel
+//!                prefix restore (docs/RT_B1_SSD_KV_TIER.md)
 
 pub mod disk_blob;
 pub mod disk_tier;
 pub mod kv_tier;
 pub mod receipts;
 pub mod schema;
+pub mod ssd;
 pub mod surreal;
 
 pub use disk_blob::DiskBlobStore;
+pub use ssd::{SsdSink, SsdTier};
 pub use disk_tier::{restore_disk_surreal, DiskSurrealSink, DiskSurrealTier};
 
 #[cfg(test)]

@@ -424,6 +424,8 @@ int32_t rt_engine_describe(const rt_engine* engine, rt_engine_caps* out, rt_erro
         c.executor = engine->pool_desc.executor;
         c.page_bytes = engine->executor->page_floats() * (engine->pages.is_bf16() ? 2u : 4u);
         c.snapshot_bytes = engine->executor->snapshot_floats() * (engine->snapshots.is_bf16() ? 2u : 4u);
+        c.page_dtype = engine->pages.dtype();
+        c.snapshot_dtype = engine->snapshots.dtype();
         *out = c;
     });
 }
@@ -739,6 +741,46 @@ int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* 
         check_floats(floats, engine->snapshots.floats_per_snapshot(), "rt_snapshot_write");
         engine->snapshots.check_unpinned(snap);
         engine->snapshots.write_floats(snap, in, floats);
+    });
+}
+
+int32_t rt_page_read_raw(rt_engine* engine, rt_page_ref page, void* out, uint64_t bytes, rt_error* err) {
+    if (!engine) return null_arg(err, "engine is NULL");
+    if (!out) return null_arg(err, "out is NULL");
+    return guarded(err, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->pages.check_unpinned(page);
+        engine->pages.read_raw(page, out, bytes);
+    });
+}
+
+int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, uint64_t bytes, rt_error* err) {
+    if (!engine) return null_arg(err, "engine is NULL");
+    if (!in) return null_arg(err, "in is NULL");
+    return guarded(err, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->pages.check_unpinned(page);
+        engine->pages.write_raw(page, in, bytes);
+    });
+}
+
+int32_t rt_snapshot_read_raw(rt_engine* engine, rt_snapshot_ref snap, void* out, uint64_t bytes, rt_error* err) {
+    if (!engine) return null_arg(err, "engine is NULL");
+    if (!out) return null_arg(err, "out is NULL");
+    return guarded(err, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->snapshots.check_unpinned(snap);
+        engine->snapshots.read_raw(snap, out, bytes);
+    });
+}
+
+int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const void* in, uint64_t bytes, rt_error* err) {
+    if (!engine) return null_arg(err, "engine is NULL");
+    if (!in) return null_arg(err, "in is NULL");
+    return guarded(err, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->snapshots.check_unpinned(snap);
+        engine->snapshots.write_raw(snap, in, bytes);
     });
 }
 

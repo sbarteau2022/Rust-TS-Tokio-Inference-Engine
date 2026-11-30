@@ -30,6 +30,9 @@ public:
     void read_floats(rt_snapshot_ref snap, float* out, uint64_t floats) const;
     void write_floats(rt_snapshot_ref snap, const float* in, uint64_t floats);
     bool is_bf16() const { return use_bf16_; }
+    uint32_t dtype() const { return use_bf16_ ? RT_DTYPE_BF16 : RT_DTYPE_F32; }
+    void read_raw(rt_snapshot_ref snap, void* out, uint64_t bytes) const;
+    void write_raw(rt_snapshot_ref snap, const void* in, uint64_t bytes);
 
     uint64_t floats_per_snapshot() const;
     uint32_t count() const;

@@ -341,6 +341,34 @@ void PagePool::write_floats(rt_page_ref page, const float* in, uint64_t floats) 
 #endif
 }
 
+void PagePool::read_raw(rt_page_ref page, void* out, uint64_t bytes) const {
+    const uint64_t esz = use_bf16_ ? 2 : 4;
+    if (bytes != page_floats_ * esz) fail(RT_INVALID_ARGUMENT, "PagePool::read_raw: size mismatch");
+    (void)checked(page);
+    if (bytes == 0) return;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    const char* base = use_bf16_ ? reinterpret_cast<const char*>(device_pool_.data<uint16_t>())
+                                 : reinterpret_cast<const char*>(device_pool_.data<float>());
+    std::memcpy(out, base + uint64_t(page.index) * bytes, bytes);
+#else
+    std::memcpy(out, checked(page).data.data(), bytes);
+#endif
+}
+
+void PagePool::write_raw(rt_page_ref page, const void* in, uint64_t bytes) {
+    const uint64_t esz = use_bf16_ ? 2 : 4;
+    if (bytes != page_floats_ * esz) fail(RT_INVALID_ARGUMENT, "PagePool::write_raw: size mismatch");
+    (void)checked(page);
+    if (bytes == 0) return;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    char* base = use_bf16_ ? reinterpret_cast<char*>(device_pool_.data<uint16_t>())
+                           : reinterpret_cast<char*>(device_pool_.data<float>());
+    std::memcpy(base + uint64_t(page.index) * bytes, in, bytes);
+#else
+    std::memcpy(checked(page).data.data(), in, bytes);
+#endif
+}
+
 uint64_t PagePool::page_floats() const { return page_floats_; }
 uint32_t PagePool::page_count() const { return uint32_t(slots_.size()); }
 

@@ -230,6 +230,34 @@ void SnapshotStore::write_floats(rt_snapshot_ref snap, const float* in, uint64_t
 #endif
 }
 
+void SnapshotStore::read_raw(rt_snapshot_ref snap, void* out, uint64_t bytes) const {
+    const uint64_t esz = use_bf16_ ? 2 : 4;
+    if (bytes != floats_ * esz) fail(RT_INVALID_ARGUMENT, "SnapshotStore::read_raw: size mismatch");
+    (void)checked(snap);
+    if (bytes == 0) return;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    const char* base = use_bf16_ ? reinterpret_cast<const char*>(device_pool_.data<uint16_t>())
+                                 : reinterpret_cast<const char*>(device_pool_.data<float>());
+    std::memcpy(out, base + uint64_t(snap.index) * bytes, bytes);
+#else
+    std::memcpy(out, checked(snap).data.data(), bytes);
+#endif
+}
+
+void SnapshotStore::write_raw(rt_snapshot_ref snap, const void* in, uint64_t bytes) {
+    const uint64_t esz = use_bf16_ ? 2 : 4;
+    if (bytes != floats_ * esz) fail(RT_INVALID_ARGUMENT, "SnapshotStore::write_raw: size mismatch");
+    (void)checked(snap);
+    if (bytes == 0) return;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    char* base = use_bf16_ ? reinterpret_cast<char*>(device_pool_.data<uint16_t>())
+                           : reinterpret_cast<char*>(device_pool_.data<float>());
+    std::memcpy(base + uint64_t(snap.index) * bytes, in, bytes);
+#else
+    std::memcpy(checked(snap).data.data(), in, bytes);
+#endif
+}
+
 uint64_t SnapshotStore::floats_per_snapshot() const { return floats_; }
 uint32_t SnapshotStore::count() const { return uint32_t(slots_.size()); }
 uint32_t SnapshotStore::free_count() const {

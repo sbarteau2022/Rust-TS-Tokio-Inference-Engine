@@ -51,6 +51,10 @@ public:
     void read_floats(rt_page_ref page, float* out, uint64_t floats) const;
     void write_floats(rt_page_ref page, const float* in, uint64_t floats);
     bool is_bf16() const { return use_bf16_; }
+    uint32_t dtype() const { return use_bf16_ ? RT_DTYPE_BF16 : RT_DTYPE_F32; }
+    // Native-dtype copies (no conversion); `bytes` == page_floats() * element size.
+    void read_raw(rt_page_ref page, void* out, uint64_t bytes) const;
+    void write_raw(rt_page_ref page, const void* in, uint64_t bytes);
 
     uint64_t page_floats() const;
     uint32_t page_count() const;

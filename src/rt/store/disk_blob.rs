@@ -3,6 +3,7 @@
 //! Lorentz/torus coordinates matching `schema/kv_blob.fbs`.
 
 use super::kv_tier::{block_address_q3231, bytes_f32, f32_bytes, KvTierConfig, Persisted};
+use crate::rt::abi::{RT_DTYPE_BF16, RT_DTYPE_F32};
 use super::surreal::{hex, Digest};
 use crate::cordic::q32_31::{LorentzVector, Q32_31};
 use crate::rt::pages::BlockHash;
@@ -18,7 +19,8 @@ use std::path::{Path, PathBuf};
 
 pub const BLOCK_FILE_ID: &str = "RTKV";
 pub const STATE_FILE_ID: &str = "RTST";
-const BLOB_VERSION: u16 = 1;
+/// v2: records the stored element dtype (v1 files were always f32 and are no longer read: a clean miss).
+const BLOB_VERSION: u16 = 2;
 
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +112,7 @@ const VT_B_T2: flatbuffers::VOffsetT = 28;
 const VT_B_PAGE_DIGEST: flatbuffers::VOffsetT = 30;
 const VT_B_PAGE_F32_LE: flatbuffers::VOffsetT = 32;
 const VT_B_RECEIPT_DIGEST: flatbuffers::VOffsetT = 34;
+const VT_B_DTYPE: flatbuffers::VOffsetT = 36;
 
 const VT_S_VERSION: flatbuffers::VOffsetT = 4;
 const VT_S_MODEL_DIGEST: flatbuffers::VOffsetT = 6;
@@ -118,6 +121,7 @@ const VT_S_BLOCK_HASH: flatbuffers::VOffsetT = 10;
 const VT_S_SNAPSHOT_FLOATS: flatbuffers::VOffsetT = 12;
 const VT_S_STATE_DIGEST: flatbuffers::VOffsetT = 14;
 const VT_S_STATE_F32_LE: flatbuffers::VOffsetT = 16;
+const VT_S_DTYPE: flatbuffers::VOffsetT = 18;
 
 struct BlockTable<'a>(Table<'a>);
 impl<'a> Follow<'a> for BlockTable<'a> {
@@ -145,6 +149,7 @@ impl Verifiable for BlockTable<'_> {
             .visit_field::<flatbuffers::ForwardsUOffset<Vector<'_, u8>>>("page_digest", VT_B_PAGE_DIGEST, false)?
             .visit_field::<flatbuffers::ForwardsUOffset<Vector<'_, u8>>>("page_f32_le", VT_B_PAGE_F32_LE, false)?
             .visit_field::<flatbuffers::ForwardsUOffset<Vector<'_, u8>>>("receipt_digest", VT_B_RECEIPT_DIGEST, false)?
+            .visit_field::<u32>("dtype", VT_B_DTYPE, false)?
             .finish();
         Ok(())
     }
@@ -167,9 +172,71 @@ impl Verifiable for StateTable<'_> {
             .visit_field::<u64>("snapshot_floats", VT_S_SNAPSHOT_FLOATS, false)?
             .visit_field::<flatbuffers::ForwardsUOffset<Vector<'_, u8>>>("state_digest", VT_S_STATE_DIGEST, false)?
             .visit_field::<flatbuffers::ForwardsUOffset<Vector<'_, u8>>>("state_f32_le", VT_S_STATE_F32_LE, false)?
+            .visit_field::<u32>("dtype", VT_S_DTYPE, false)?
             .finish();
         Ok(())
     }
+}
+
+/// Bytes per stored element.
+fn dtype_size(dtype: u32) -> Result<usize, String> {
+    match dtype {
+        RT_DTYPE_F32 => Ok(4),
+        RT_DTYPE_BF16 => Ok(2),
+        d => Err(format!("unsupported stored dtype {d}")),
+    }
+}
+
+/// f32 values -> the pool's native element bytes. bf16 keeps the top 16 bits and REFUSES values that are not
+/// exactly representable (no silent rounding: the pool is bf16, so every value read from it is).
+fn encode_elems(xs: &[f32], dtype: u32) -> Result<Vec<u8>, String> {
+    match dtype {
+        RT_DTYPE_F32 => Ok(f32_bytes(xs)),
+        RT_DTYPE_BF16 => {
+            let mut out = Vec::with_capacity(xs.len() * 2);
+            for x in xs {
+                let bits = x.to_bits();
+                if bits & 0xFFFF != 0 {
+                    return Err("value is not exactly representable in bf16; refusing to round".into());
+                }
+                out.extend_from_slice(&((bits >> 16) as u16).to_le_bytes());
+            }
+            Ok(out)
+        }
+        d => Err(format!("unsupported stored dtype {d}")),
+    }
+}
+
+fn decode_elems(b: &[u8], dtype: u32) -> Result<Vec<f32>, String> {
+    match dtype {
+        RT_DTYPE_F32 => bytes_f32(b),
+        RT_DTYPE_BF16 => {
+            if !b.len().is_multiple_of(2) {
+                return Err("bf16 payload length is not a multiple of 2".into());
+            }
+            Ok(b.as_chunks::<2>().0.iter().map(|c| f32::from_bits(u32::from(u16::from_le_bytes(*c)) << 16)).collect())
+        }
+        d => Err(format!("unsupported stored dtype {d}")),
+    }
+}
+
+/// SHA-256 of `bytes` as a [`Digest`]. On macOS this calls CommonCrypto (hardware SHA-2, about 5x the
+/// throughput of the `sha2` crate's software path measured on this machine: 0.39 GB/s per core), otherwise
+/// the `sha2` crate. Output is identical (standard SHA-256); see `fast_sha256_matches_sha2`.
+pub fn sha256_digest(bytes: &[u8]) -> Digest {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn CC_SHA256(data: *const std::ffi::c_void, len: u32, md: *mut u8) -> *mut u8;
+        }
+        if bytes.len() <= u32::MAX as usize {
+            let mut out = [0u8; 32];
+            // SAFETY: `bytes` is valid for `len` bytes; `out` has the 32 bytes CC_SHA256 writes.
+            unsafe { CC_SHA256(bytes.as_ptr().cast(), bytes.len() as u32, out.as_mut_ptr()) };
+            return Digest::from_bytes(&out);
+        }
+    }
+    Digest::sha256(bytes)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -225,8 +292,8 @@ pub fn encode_block_blob(
     if rec.tokens.len() != cfg.page_tokens as usize {
         return Err("block tokens must be exactly one page".into());
     }
-    let page_bytes = f32_bytes(&rec.page);
-    let page_digest = Digest::sha256(&page_bytes);
+    let page_bytes = encode_elems(&rec.page, cfg.page_dtype)?;
+    let page_digest = sha256_digest(&page_bytes);
     let receipt = disk_block_receipt(
         &cfg.model_digest,
         layout,
@@ -290,12 +357,16 @@ pub fn encode_block_blob(
     b.push_slot_always::<WIPOffset<_>>(VT_B_PAGE_DIGEST, pd);
     b.push_slot_always::<WIPOffset<_>>(VT_B_PAGE_F32_LE, pb);
     b.push_slot_always::<WIPOffset<_>>(VT_B_RECEIPT_DIGEST, rd);
+    b.push_slot::<u32>(VT_B_DTYPE, cfg.page_dtype, 0);
     let root = b.end_table(start);
     b.finish(WIPOffset::<BlockTable<'_>>::new(root.value()), Some(BLOCK_FILE_ID));
     Ok((b.finished_data().to_vec(), page_digest, receipt))
 }
 
 pub fn decode_block_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> Result<DecodedBlockBlob, String> {
+    if bytes.len() < 16 {
+        return Err("truncated RTKV file (shorter than a FlatBuffer header)".into());
+    }
     if !flatbuffers::buffer_has_identifier(bytes, BLOCK_FILE_ID, false) {
         return Err("missing RTKV FlatBuffer identifier".into());
     }
@@ -366,10 +437,14 @@ pub fn decode_block_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> R
     let t2_q3231 = [t2_fb.theta0.to_q(), t2_fb.theta1.to_q()];
 
     let page_bytes = get_bytes(VT_B_PAGE_F32_LE, "page_f32_le")?;
-    if page_bytes.len() as u64 != cfg.page_floats * 4 {
-        return Err("page_f32_le size mismatch".into());
+    let stored = unsafe { t.get::<u32>(VT_B_DTYPE, Some(0)) }.unwrap_or(0);
+    if stored != cfg.page_dtype {
+        return Err(format!("page dtype mismatch (file {stored}, engine {})", cfg.page_dtype));
     }
-    let page_digest = Digest::sha256(page_bytes);
+    if page_bytes.len() as u64 != cfg.page_floats * dtype_size(cfg.page_dtype)? as u64 {
+        return Err("page payload size mismatch".into());
+    }
+    let page_digest = sha256_digest(page_bytes);
     if page_digest.as_str().as_bytes() != get_bytes(VT_B_PAGE_DIGEST, "page_digest")? {
         return Err("page_digest mismatch".into());
     }
@@ -392,7 +467,7 @@ pub fn decode_block_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> R
         block_index,
         tokens,
         salt,
-        page: bytes_f32(page_bytes)?,
+        page: decode_elems(page_bytes, cfg.page_dtype)?,
         page_digest,
         receipt,
         h3_q3231,
@@ -400,12 +475,36 @@ pub fn decode_block_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> R
     })
 }
 
+/// Identity of a block file without verifying its payload: (hash, parent, block_index). Used to rebuild the SSD
+/// tier's eviction index; structure and version are checked, digests are not (restore verifies those).
+pub fn peek_block_blob(bytes: &[u8]) -> Result<(BlockHash, Option<BlockHash>, u32), String> {
+    if bytes.len() < 16 {
+        return Err("truncated RTKV file".into());
+    }
+    if !flatbuffers::buffer_has_identifier(bytes, BLOCK_FILE_ID, false) {
+        return Err("missing RTKV FlatBuffer identifier".into());
+    }
+    let opts = VerifierOptions { max_tables: 64, ..Default::default() };
+    let t = flatbuffers::root_with_opts::<BlockTable<'_>>(&opts, bytes).map_err(|e| format!("invalid RTKV FlatBuffer: {e}"))?.0;
+    if unsafe { t.get::<u16>(VT_B_VERSION, Some(1)) }.unwrap_or(0) != BLOB_VERSION {
+        return Err("unsupported RTKV version".into());
+    }
+    let get = |vt| unsafe { t.get::<flatbuffers::ForwardsUOffset<Vector<'_, u8>>>(vt, None) }.map(|v| v.bytes());
+    let hash: BlockHash = get(VT_B_BLOCK_HASH).ok_or("missing block_hash")?.try_into().map_err(|_| "block_hash must be 32 bytes")?;
+    let parent = match get(VT_B_PARENT_HASH).ok_or("missing parent_hash")? {
+        [] => None,
+        p => Some(p.try_into().map_err(|_| "parent_hash must be 32 bytes")?),
+    };
+    let index = unsafe { t.get::<u32>(VT_B_BLOCK_INDEX, Some(0)) }.unwrap_or(0);
+    Ok((hash, parent, index))
+}
+
 pub fn encode_state_blob(rec: &StateRecord, cfg: &KvTierConfig, layout: &Digest) -> Result<(Vec<u8>, Digest), String> {
     if rec.state.len() as u64 != cfg.snapshot_floats || rec.state.is_empty() {
         return Err(format!("state has {} floats, snapshot needs {}", rec.state.len(), cfg.snapshot_floats));
     }
-    let state_bytes = f32_bytes(&rec.state);
-    let state_digest = Digest::sha256(&state_bytes);
+    let state_bytes = encode_elems(&rec.state, cfg.snapshot_dtype)?;
+    let state_digest = sha256_digest(&state_bytes);
     let mut b = FlatBufferBuilder::with_capacity(state_bytes.len() + 256);
     let md = b.create_vector(cfg.model_digest.as_str().as_bytes());
     let ld = b.create_vector(layout.as_str().as_bytes());
@@ -420,12 +519,16 @@ pub fn encode_state_blob(rec: &StateRecord, cfg: &KvTierConfig, layout: &Digest)
     b.push_slot::<u64>(VT_S_SNAPSHOT_FLOATS, cfg.snapshot_floats, 0);
     b.push_slot_always::<WIPOffset<_>>(VT_S_STATE_DIGEST, sd);
     b.push_slot_always::<WIPOffset<_>>(VT_S_STATE_F32_LE, sb);
+    b.push_slot::<u32>(VT_S_DTYPE, cfg.snapshot_dtype, 0);
     let root = b.end_table(start);
     b.finish(WIPOffset::<StateTable<'_>>::new(root.value()), Some(STATE_FILE_ID));
     Ok((b.finished_data().to_vec(), state_digest))
 }
 
 pub fn decode_state_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> Result<(BlockHash, Vec<f32>, Digest), String> {
+    if bytes.len() < 16 {
+        return Err("truncated RTST file (shorter than a FlatBuffer header)".into());
+    }
     if !flatbuffers::buffer_has_identifier(bytes, STATE_FILE_ID, false) {
         return Err("missing RTST FlatBuffer identifier".into());
     }
@@ -456,14 +559,18 @@ pub fn decode_state_blob(bytes: &[u8], cfg: &KvTierConfig, layout: &Digest) -> R
         return Err("snapshot_floats mismatch".into());
     }
     let state_bytes = get_bytes(VT_S_STATE_F32_LE, "state_f32_le")?;
-    if state_bytes.len() as u64 != cfg.snapshot_floats * 4 {
-        return Err("state_f32_le size mismatch".into());
+    let stored = unsafe { t.get::<u32>(VT_S_DTYPE, Some(0)) }.unwrap_or(0);
+    if stored != cfg.snapshot_dtype {
+        return Err(format!("state dtype mismatch (file {stored}, engine {})", cfg.snapshot_dtype));
     }
-    let digest = Digest::sha256(state_bytes);
+    if state_bytes.len() as u64 != cfg.snapshot_floats * dtype_size(cfg.snapshot_dtype)? as u64 {
+        return Err("state payload size mismatch".into());
+    }
+    let digest = sha256_digest(state_bytes);
     if digest.as_str().as_bytes() != get_bytes(VT_S_STATE_DIGEST, "state_digest")? {
         return Err("state_digest mismatch".into());
     }
-    Ok((hash, bytes_f32(state_bytes)?, digest))
+    Ok((hash, decode_elems(state_bytes, cfg.snapshot_dtype)?, digest))
 }
 
 pub struct DiskBlobStore {
@@ -576,9 +683,51 @@ mod tests {
             page_tokens: pt,
             page_floats,
             snapshot_floats: 12,
+            page_dtype: crate::rt::abi::RT_DTYPE_F32,
+            snapshot_dtype: crate::rt::abi::RT_DTYPE_F32,
             slots: vec![s0, s1],
             position_contract: "rope".into(),
             tppe_digest: None,
+        }
+    }
+
+    #[test]
+    fn bf16_storage_is_half_size_lossless_and_dtype_checked() {
+        let mut cfg = test_cfg();
+        cfg.page_dtype = RT_DTYPE_BF16;
+        cfg.snapshot_dtype = RT_DTYPE_BF16;
+        let layout = cfg.layout_digest();
+        assert_ne!(layout, test_cfg().layout_digest(), "dtype is part of the layout identity");
+        let bf = |i: usize| f32::from_bits(((i as u32 * 2654435761u32) >> 16) << 16);
+        let page: Vec<f32> = (0..cfg.page_floats as usize).map(bf).collect();
+        let rec = BlockRecord { hash: [7u8; 32], parent: None, block_index: 0, tokens: vec![1, 2, 3, 4], salt: b"s".to_vec(), page: page.clone(), node: None };
+        let (blob, _, _) = encode_block_blob(&rec, &cfg, &layout).unwrap();
+        let f32_cfg = test_cfg();
+        let (blob32, _, _) = encode_block_blob(&rec, &f32_cfg, &f32_cfg.layout_digest()).unwrap();
+        assert!(blob.len() + (cfg.page_floats as usize) * 2 - 64 <= blob32.len(), "bf16 payload is 2 bytes per element");
+        let d = decode_block_blob(&blob, &cfg, &layout).unwrap();
+        assert_eq!(d.page.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), page.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
+        // A file stored as bf16 is rejected by an f32 engine (and vice versa) even when the layout digest is forced equal.
+        assert!(decode_block_blob(&blob, &f32_cfg, &layout).unwrap_err().contains("dtype mismatch"));
+        assert!(decode_block_blob(&blob32, &cfg, &f32_cfg.layout_digest()).is_err());
+        // Values that bf16 cannot hold exactly are refused, never rounded.
+        let mut bad = rec.clone();
+        bad.page[3] = 1.000_001;
+        assert!(encode_block_blob(&bad, &cfg, &layout).unwrap_err().contains("bf16"));
+        // State blobs too.
+        let st = StateRecord { hash: [7u8; 32], state: (0..12).map(bf).collect() };
+        let (sb, _) = encode_state_blob(&st, &cfg, &layout).unwrap();
+        assert_eq!(decode_state_blob(&sb, &cfg, &layout).unwrap().1, st.state);
+        assert!(decode_state_blob(&sb, &f32_cfg, &layout).unwrap_err().contains("dtype mismatch"));
+        assert_eq!(peek_block_blob(&blob).unwrap(), ([7u8; 32], None, 0));
+        assert!(peek_block_blob(b"short").is_err());
+    }
+
+    #[test]
+    fn fast_sha256_matches_sha2() {
+        for len in [0usize, 1, 55, 56, 63, 64, 65, 1000, 655_360] {
+            let data: Vec<u8> = (0..len).map(|i| (i.wrapping_mul(31) ^ (i >> 3)) as u8).collect();
+            assert_eq!(sha256_digest(&data), Digest::sha256(&data), "len {len}");
         }
     }
 

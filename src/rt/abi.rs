@@ -190,8 +190,13 @@ pub struct rt_engine_caps {
     pub determinism_modes: u32,
     pub max_in_flight: u32,
     pub executor: u32,
+    /// Bytes of one page in `page_dtype` (elements x element size).
     pub page_bytes: u64,
     pub snapshot_bytes: u64,
+    /// `RT_DTYPE_*` of the pool's KV elements (B1).
+    pub page_dtype: u32,
+    /// `RT_DTYPE_*` of the pool's recurrent-state elements (B1).
+    pub snapshot_dtype: u32,
 }
 
 /// One KV slot of a page (see `rt_abi.h`, "State export/import").
@@ -389,7 +394,7 @@ const _: () = {
     assert!(size_of::<rt_injection>() == 16);
     assert!(size_of::<rt_model_desc>() == 104);
     assert!(size_of::<rt_pool_desc>() == 24);
-    assert!(size_of::<rt_engine_caps>() == 64);
+    assert!(size_of::<rt_engine_caps>() == 72);
     assert!(size_of::<rt_page_ref>() == 8);
     assert!(size_of::<rt_kv_slot_desc>() == 24);
     assert!(size_of::<rt_snapshot_ref>() == 8);
@@ -443,6 +448,10 @@ extern "C" {
     pub fn rt_page_write(engine: *mut rt_engine, page: rt_page_ref, input: *const f32, floats: u64, err: *mut rt_error) -> i32;
     pub fn rt_snapshot_read(engine: *mut rt_engine, snap: rt_snapshot_ref, out: *mut f32, floats: u64, err: *mut rt_error) -> i32;
     pub fn rt_snapshot_write(engine: *mut rt_engine, snap: rt_snapshot_ref, input: *const f32, floats: u64, err: *mut rt_error) -> i32;
+    pub fn rt_page_read_raw(engine: *mut rt_engine, page: rt_page_ref, out: *mut u8, bytes: u64, err: *mut rt_error) -> i32;
+    pub fn rt_page_write_raw(engine: *mut rt_engine, page: rt_page_ref, input: *const u8, bytes: u64, err: *mut rt_error) -> i32;
+    pub fn rt_snapshot_read_raw(engine: *mut rt_engine, snap: rt_snapshot_ref, out: *mut u8, bytes: u64, err: *mut rt_error) -> i32;
+    pub fn rt_snapshot_write_raw(engine: *mut rt_engine, snap: rt_snapshot_ref, input: *const u8, bytes: u64, err: *mut rt_error) -> i32;
     pub fn rt_embed_pool_init(engine: *mut rt_engine, slot_count: u32, max_rows: u32, err: *mut rt_error) -> i32;
     pub fn rt_embed_alloc(engine: *mut rt_engine, count: u32, out: *mut rt_embed_ref, err: *mut rt_error) -> i32;
     pub fn rt_embed_free(engine: *mut rt_engine, embeds: *const rt_embed_ref, count: u32, err: *mut rt_error) -> i32;

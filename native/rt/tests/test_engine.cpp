@@ -288,6 +288,7 @@ RT_TEST(version_and_describe) {
     CHECK(c.page_bytes == 3ull * 2 * 4 * 2 * 8 * 4);
     CHECK(c.snapshot_bytes > 0);
     CHECK(c.snapshot_bytes % 4 == 0);
+    CHECK(c.page_dtype == RT_DTYPE_F32 && c.snapshot_dtype == RT_DTYPE_F32);
 
     rt_engine_stats s{};
     CHECK(rt_engine_stats_get(e, &s, nullptr) == RT_OK);
@@ -683,6 +684,20 @@ RT_TEST(state_io_restart_equals_continuous) {
         snap_saved.assign(c.snapshot_bytes / 4, -1.0f);
         CHECK(rt_snapshot_read(e, pre.seqs[0].snapshot_out, snap_saved.data(), snap_saved.size(),
                                nullptr) == RT_OK);
+        // Native-dtype (raw) copies equal the float copies byte for byte on an f32 pool; wrong sizes refused.
+        {
+            std::vector<uint8_t> raw(c.page_bytes, 0xAB);
+            CHECK(rt_page_read_raw(e, p.a.pages[0], raw.data(), raw.size(), nullptr) == RT_OK);
+            CHECK(std::memcmp(raw.data(), pages_saved[0].data(), raw.size()) == 0);
+            std::vector<uint8_t> sraw(c.snapshot_bytes, 0xCD);
+            CHECK(rt_snapshot_read_raw(e, pre.seqs[0].snapshot_out, sraw.data(), sraw.size(), nullptr) == RT_OK);
+            CHECK(std::memcmp(sraw.data(), snap_saved.data(), sraw.size()) == 0);
+            CHECK(rt_page_write_raw(e, p.a.pages[0], raw.data(), raw.size(), nullptr) == RT_OK);
+            rt_error rerr{};
+            CHECK(rt_page_read_raw(e, p.a.pages[0], raw.data(), raw.size() - 2, &rerr) == RT_INVALID_ARGUMENT);
+            CHECK(rt_snapshot_write_raw(e, pre.seqs[0].snapshot_out, sraw.data(), sraw.size() + 4, &rerr) ==
+                  RT_INVALID_ARGUMENT);
+        }
         // Wrong sizes and stale refs are refused.
         rt_error err{};
         CHECK(rt_page_read(e, p.a.pages[0], pages_saved[0].data(), pages_saved[0].size() - 1, &err) ==

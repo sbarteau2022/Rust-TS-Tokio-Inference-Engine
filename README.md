@@ -39,7 +39,7 @@ C++ / Metal Execution Engine (native/rt/)
 * **Speculative-draft pages:** plans must give `ceil((context + query + drafts) / page_tokens)` pages; accepted drafts commit K/V (fixed 2026-11-29; previously an out-of-bounds block-table read).
 * **Compiled fusion & zero-logit decode:** Hot elementwise/activation chains (`silu`, `swiglu`, `sig_mul`, and gated-delta decay/beta) are compiled via `mx::compile(..., shapeless=true)`. Greedy decoding runs `mx::argmax` on-GPU (`4` bytes/step host output).
 * **Speculative verification (`GdnReplay`):** `MlxModelExecutor` supports `draft_count > 0` parallel verification (`L = query_len + D_draft`), partial KV slice writeback, and exact `GdnReplay` state rollback across `RT_LAYER_GATED_DELTA` layers.
-* **Hyperbolic & persistent boundary:** `Q32.31` fixed-point CORDIC (`H^3 x T^2`) and fail-closed active-inference selection live in Rust (`src/cordic.rs`, `src/rt/active_inference.rs`) for addressing, trie matching, eviction, and `DiskSurrealSink` persistence.
+* **Hyperbolic & persistent boundary:** `Q32.31` fixed-point CORDIC (`H^3 x T^2`) and fail-closed active-inference selection live in Rust (`src/cordic.rs`, `src/rt/active_inference.rs`) for addressing, trie matching, eviction, and `DiskSurrealSink` persistence and the B1 SSD KV tier (`SsdSink`/`SsdTier`).
 
 ## Building & Testing
 
@@ -89,6 +89,10 @@ native/rt/tests/run_s1_timing.sh
 native/rt/tests/run_s1_kernel_bench.sh          # H-S1a kernel level
 native/rt/tests/run_s1v_timing.sh               # S1V verify timing (T-V)
 
+# B1 SSD KV tier gates (content-addressed page files on local SSD; store root $RT_KV_SSD_ROOT, default db/rt-kv-ssd; workers $RT_KV_SSD_WORKERS)
+scripts/frontier/b1_gates.sh suite     # then: eid | corrupt | sched | restore (restore needs a quiet machine; prints ratio=); cap: $RT_KV_SSD_MAX_BYTES
+cargo run --release --example rt_b1_gates --features "rt-engine rt-mlx rt-stores" -- restore ~/models/Qwen3.6Cyber
+
 # MoE E2E reference gates
 cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 ```
@@ -102,6 +106,7 @@ cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 * [RT_MOE_E2E_DESIGN.md](docs/RT_MOE_E2E_DESIGN.md) — Model-agnostic Hybrid Gated Delta Net + MoE executor design & reference checkpoint ledger
 * [RT_SCHEDULER_DESIGN.md](docs/RT_SCHEDULER_DESIGN.md) — Synchronous scheduler core and Tokio driver
 * [RT_STORES_INTEGRATION_DESIGN.md](docs/RT_STORES_INTEGRATION_DESIGN.md) — SurrealDB, FlatBuffers, and SQLite persistence
+* [RT_B1_SSD_KV_TIER.md](docs/RT_B1_SSD_KV_TIER.md) — B1 SSD KV tier: content-addressed page files, write-behind sink, SurrealDB-free parallel prefix restore
 * [RT_CONTEXT_TRIE_DESIGN.md](docs/RT_CONTEXT_TRIE_DESIGN.md), [RT_CONTEXT_TRIE_PLACEMENT_PREREGISTRATION.md](docs/RT_CONTEXT_TRIE_PLACEMENT_PREREGISTRATION.md), & [RT_CONTEXT_TRIE_AUDIT.md](docs/RT_CONTEXT_TRIE_AUDIT.md) — Recurrent context typed trie and placement audit
 * [RT_Q3231_BOUNDARY_RECONSIDER.md](docs/RT_Q3231_BOUNDARY_RECONSIDER.md) — `Q32.31` fixed-point boundary analysis
 * [RT_MASTER_DESIGN_SPEC.md](docs/RT_MASTER_DESIGN_SPEC.md) — Master design spec and server-first roadmap (S0–S7)
