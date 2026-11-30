@@ -47,3 +47,18 @@ Preregistered before measurement; pressure gate passed on all 10 fresh seeds (2.
 8. **The SSD tier dominates every eviction policy.** A 16 GiB tier cuts critical-path prefill by 80%; the best policy alone manages 48%. With the tier present, the policy arms converge within 1.3%, and an unbounded tier erases the policy gap entirely. Implication: paging beats cleverness, so S0' plus the tier is the architecture and further policy sophistication has little left to win.
 9. **That conclusion is not yet paid for.** The simulation wrote ~1.7 TiB per trace with SSD write bandwidth and endurance unmodelled, so the 80% is an upper bound and the P* spill rule marked ~100% of evictions as spills (non-discriminating). Round 3 charges the write cost, derives an admissible spill rate, and replaces the rule with a second knapsack on write bandwidth. Round 3 also lands S0' in the real scheduler behind a flag.
 10. **Crossover confirmed on the real machine's numbers** (concurrent sessions, KV only / with GDN state): 8k 98/82, **32k 24/23**, 128k 6/6.
+
+## Update 2026-11-30 ~01:1x — M1 cycle 1 merged (b2b7e84): my bound was wrong
+
+I predicted multi-row attention was KV-bandwidth bound, so reading KV once would make invariant verify nearly free. **Falsified.** With the K/V loads removed entirely, M=1 drops only 340 to 224 us and each extra row still costs ~345 us; sharing K/V across rows in registers made it 3-5x SLOWER. The binding constraint is the **serial dependency in the online softmax** (running max/sum per key, plus simd_sum and two exps per key per row), which cannot be hidden at one row per simdgroup while reproducing the M=1 reduction order. That is structural to "match the legacy order", not a tuning failure.
+
+| | M=1 | M=8 at N=32k | ratio |
+|---|---|---|---|
+| `rt::paged_sdpa_rows` (new, invariant) | 333 us | 2361 us | 7.08x (gate was <=1.5x) |
+| `paged_sdpa_grouped` (existing, invariant) | - | 2391 us | - |
+| MLX tiled SDPA (not invariant from M=5) | - | 344 us | - |
+
+Correctness gates both passed: `paged_sdpa_rows` and `qmv_rows` are bitwise equal to M=1 for every M in 1..32. The kernels are kept as the invariant fallback; the engine was not touched.
+
+11. **The price of exactness is now the central question.** A verify step at N=32k costs ~35.6 ms invariant vs ~15.4 ms non-invariant, so bitwise-lossless speculation is worth ~**1.17x** where tie-equivalent speculation is worth ~**2.7x**. The owner chose Detent-style bitwise exactness before this factor of ~2.3 was known, so cycle 2 measures the actual divergence rate per 1,000 tokens on real logits (with the top1-top2 ULP gap for every divergence) to show what "tie-equivalent" would really concede.
+12. **Two options that cost no exactness are being measured alongside it**: a context-length/acceptance-rate crossover table so the M4 governor can switch speculation on only where invariant verify already pays, and a canonical-kernel prototype (FlashAttention-style key tiling, split schedule fixed by N) where invariance comes from sharing one kernel instead of matching a legacy order. The prototype trades away U-BIT (bitwise agreement with MLX), so it is measured and left unwired for the owner to decide.
