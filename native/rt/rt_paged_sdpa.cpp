@@ -89,6 +89,25 @@ METAL_FUNC const device T* rt_paged_kv(const device T* pool, const device T* new
   }
   return new_kv + (ulong(kvh) * ulong(L) + ulong(i - ctx)) * ulong(D);
 }
+// S1-opt C1: same address as rt_paged_kv, computed with a compile-time page size
+// (PT > 0: divide/modulo become shifts/masks on unsigned values), a loop-invariant
+// in-page term `lane_base` = slot_base + plane*P*Hkv*D + kvh*D, and 32-bit offsets
+// when the host proved pool.size() < 2^32 (OFF32). Integer-only: no float changes.
+template <typename T, int PT, bool OFF32, typename BT>
+METAL_FUNC const device T* rt_paged_kv_fast(const device T* pool, const device T* new_kv,
+                                            BT bt, int i, int kvh, int ctx, int P, int page_floats,
+                                            int lane_base, int row_stride, int L, int D) {
+  if (i < ctx) {
+    const uint ui = uint(i);
+    const uint blk = PT > 0 ? ui / uint(PT) : ui / uint(P);
+    const uint pos = PT > 0 ? ui % uint(PT) : ui - blk * uint(P);
+    if (OFF32) {
+      return pool + (uint(bt[blk]) * uint(page_floats) + uint(lane_base) + pos * uint(row_stride));
+    }
+    return pool + (ulong(bt[blk]) * ulong(page_floats) + ulong(lane_base) + ulong(pos) * ulong(row_stride));
+  }
+  return new_kv + (ulong(kvh) * ulong(L) + ulong(i - ctx)) * ulong(D);
+}
 )METAL";
 
 // sdpa_vector (one pass). Grid: threadgroups (Hq, L), 1024 threads each.
@@ -124,6 +143,8 @@ const char* kVec1 = R"METAL(
   const int q_batch_head_idx = tid.x;
   const int q_seq_idx = tid.y;
   const int kv_head_idx = q_batch_head_idx / gqa_factor;
+  const int k_lane_base = slot_base + kv_head_idx * D;
+  const int v_lane_base = slot_base + P * Hkv * D + kv_head_idx * D;
   const int o_offset = q_batch_head_idx * tpg.y + q_seq_idx;
 
   const device T* queries = q + o_offset * D + simd_lid * qk_per_thread;
@@ -145,11 +166,11 @@ const char* kVec1 = R"METAL(
       use_key = i <= (N - int(tpg.y) + int(q_seq_idx));
     }
     if (use_key) {
-      const device T* keys = rt_paged_kv<T>(kv_pool, new_k, block_table, i, 0, kv_head_idx,
-                                            ctx, P, page_floats, slot_base, Hkv, L, D) +
+      const device T* keys = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_k, block_table, i, kv_head_idx,
+          ctx, P, page_floats, k_lane_base, Hkv * D, L, D) +
           simd_lid * qk_per_thread;
-      const device T* values = rt_paged_kv<T>(kv_pool, new_v, block_table, i, 1, kv_head_idx,
-                                              ctx, P, page_floats, slot_base, Hkv, L, D) +
+      const device T* values = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_v, block_table, i, kv_head_idx,
+          ctx, P, page_floats, v_lane_base, Hkv * D, L, D) +
           simd_lid * v_per_thread;
       for (int j = 0; j < qk_per_thread; j++) {
         kk[j] = keys[j];
@@ -224,6 +245,8 @@ const char* kVec2p1 = R"METAL(
   const int L = int(meta[6]);
 
   const int kv_head_idx = tid.x;
+  const int k_lane_base = slot_base + kv_head_idx * D;
+  const int v_lane_base = slot_base + P * Hkv * D + kv_head_idx * D;
   const int batch_idx = tid.y;
   const int block_idx = tid.z;
   const int gqa_factor = tptg.y;
@@ -253,16 +276,16 @@ const char* kVec2p1 = R"METAL(
     T k_reg[TK][qk_per_thread];
     T v_reg[TK][v_per_thread];
     for (int t = 0; t < TK; t++) {
-      const device T* kp = rt_paged_kv<T>(kv_pool, new_k, block_table, i + t * blocks, 0,
-                                          kv_head_idx, ctx, P, page_floats, slot_base, Hkv, L, D) +
+      const device T* kp = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_k, block_table, i + t * blocks, kv_head_idx,
+          ctx, P, page_floats, k_lane_base, Hkv * D, L, D) +
           simd_lid * qk_per_thread;
       for (int j = 0; j < qk_per_thread; j++) {
         k_reg[t][j] = kp[j];
       }
     }
     for (int t = 0; t < TK; t++) {
-      const device T* vp = rt_paged_kv<T>(kv_pool, new_v, block_table, i + t * blocks, 1,
-                                          kv_head_idx, ctx, P, page_floats, slot_base, Hkv, L, D) +
+      const device T* vp = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_v, block_table, i + t * blocks, kv_head_idx,
+          ctx, P, page_floats, v_lane_base, Hkv * D, L, D) +
           simd_lid * v_per_thread;
       for (int j = 0; j < v_per_thread; j++) {
         v_reg[t][j] = vp[j];
@@ -300,11 +323,11 @@ const char* kVec2p1 = R"METAL(
       use_key = i <= (N - q_seq_len + int(q_seq_idx));
     }
     if (use_key) {
-      const device T* keys = rt_paged_kv<T>(kv_pool, new_k, block_table, i, 0, kv_head_idx,
-                                            ctx, P, page_floats, slot_base, Hkv, L, D) +
+      const device T* keys = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_k, block_table, i, kv_head_idx,
+          ctx, P, page_floats, k_lane_base, Hkv * D, L, D) +
           simd_lid * qk_per_thread;
-      const device T* values = rt_paged_kv<T>(kv_pool, new_v, block_table, i, 1, kv_head_idx,
-                                              ctx, P, page_floats, slot_base, Hkv, L, D) +
+      const device T* values = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_v, block_table, i, kv_head_idx,
+          ctx, P, page_floats, v_lane_base, Hkv * D, L, D) +
           simd_lid * v_per_thread;
       U score = 0;
       for (int j = 0; j < qk_per_thread; j++) {
@@ -440,10 +463,15 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
     mx::array meta(meta_vals, mx::Shape{8}, mx::uint32);
     mx::array sc(&scale, mx::Shape{1}, mx::float32);
     const bool causal = L > 1;
+    // S1-opt C1 specialisation (integer addressing only): compile-time page size for
+    // power-of-two P <= 256, 32-bit offsets when every pool element index fits in uint32.
+    const uint32_t P = kv.page_tokens;
+    const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? int(P) : 0;
+    const bool off32 = kv.pool->size() <= size_t(0xFFFFFFFFu);
     const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, *kv.block_table, meta, sc};
     if (sel.kind == PagedSdpaSelect::kVector1Pass) {
         return vec1_kernel()(ins, {mx::Shape{Hq, L, D}}, {mx::bfloat16}, {Hq * 1024, L, 1}, {1024, 1, 1},
-                             {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"DO_CAUSAL", causal}}, std::nullopt,
+                             {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"DO_CAUSAL", causal}, {"PT", pt}, {"OFF32", off32}}, std::nullopt,
                              false, s)[0];
     }
     const int blocks = sel.blocks;
@@ -451,7 +479,8 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
     auto p1 = vec2p1_kernel()(
         ins, {mx::Shape{Hq * L * blocks * D}, mx::Shape{Hq * L * blocks}, mx::Shape{Hq * L * blocks}},
         {mx::bfloat16, mx::float32, mx::float32}, {Hkv * 32, gqa, blocks * L}, {32, gqa, L},
-        {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", 4}, {"BLOCKS", blocks}, {"DO_CAUSAL", causal}},
+        {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", 4}, {"BLOCKS", blocks}, {"DO_CAUSAL", causal},
+         {"PT", pt}, {"OFF32", off32}},
         std::nullopt, false, s);
     return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, L, D}}, {mx::bfloat16}, {Hq * 1024, L, 1},
                            {1024, 1, 1}, {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt, false,
