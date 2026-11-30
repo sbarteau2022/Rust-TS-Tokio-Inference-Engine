@@ -24,7 +24,7 @@ C++ / Metal Execution Engine (native/rt/)
   ├── rt_snapshot_store.cpp     ──► Generation-tagged GPU-resident recurrent SnapshotStore
   ├── rt_embed_pool.cpp         ──► GPU-resident EmbedPool for ABI v3 rt_embed_span splices
   ├── rt_mlx_model_executor.cpp ──► Real-weight MLX 0.32.5 executor (native bfloat16, mx::compile, GPU argmax, draft_count > 0 + GdnReplay rollback)
-  ├── rt_paged_sdpa.cpp         ──► S1 paged decode attention: MLX vector SDPA kernels reading the PagePool via the block table (RT_MLX_PAGED_METAL=1)
+  ├── rt_paged_sdpa.cpp         ──► S1 paged decode attention (default): MLX vector SDPA kernels reading the PagePool via the block table; S1V grouped verify (opt-in)
   ├── rt_metal4_tensorops.mm    ──► Metal 4.1 MTLTensor (int4 + FP8 E8M0) & NAX kernels (matmul2d, MoE SwiGLU-in-registers, Split-KV, chunkwise GDN; exposed via rust_server::rt::metal4)
   └── rt_reference_executor.cpp ──► Deterministic CPU reference oracle for unit/contract tests
 ```
@@ -34,7 +34,9 @@ C++ / Metal Execution Engine (native/rt/)
 * **Layer-primitive dispatch:** Every layer dispatches solely on `rt_layer_desc::kind` (`RT_LAYER_FULL_ATTENTION`, `RT_LAYER_GATED_DELTA`, `RT_LAYER_SLIDING_ATTENTION`, `RT_LAYER_MAMBA2`) and `rt_layer_desc::mlp_kind` (`RT_MLP_MOE`, `RT_MLP_DENSE`, `RT_MLP_NONE`) over `RT_TENSORS_SAFETENSORS_V1`.
 * **Native `bfloat16` (`RT_MODE_FAST`):** Quantized `scales`/`biases`, norm weights, `conv1d.weight`, embeddings, and all mixer/MoE activations run natively in `bfloat16` (with `A_log`, `dt_bias`, and gated-delta decay math kept in `float32`).
 * **Exact attention parity & gated ablations:** Default attention (`mx::fast::scaled_dot_product_attention`) attends to all eligible causal/windowed keys in `PagePool`; Metal 4.1 `int4 + FP8 E8M0` and approximate paths remain explicitly gated until end-to-end qualification (`docs/RT_FORWARD_PASS_POLICY.md`).
-* **Paged decode attention (S1, opt-in `RT_MLX_PAGED_METAL=1`):** `native/rt/rt_paged_sdpa.cpp` ports MLX 0.32.5's `sdpa_vector` / `sdpa_vector_2pass` kernels with only the K/V address function changed, so decode and short verify (`L ≤ 8`, `L·gqa ≤ 32`) read the paged pool directly instead of gather + concatenate; other shapes keep the gather path. Bitwise equal to the default path: U-BIT 276/276 (`native/rt/tests/run_paged_decode_tests.sh`) and E-ID on 12 real prompts up to 32k context (`examples/rt_s1_gates.rs`). The throughput gate (H-S1b, `native/rt/tests/run_s1_timing.sh`) decides whether it becomes the default ([RT_S1_PAGED_DECODE_DESIGN.md](docs/RT_S1_PAGED_DECODE_DESIGN.md)). The old serial paged kernel (Arm C) is removed. `RT_MLX_PROFILE=1` lines report per-step attention modes (`attn_paged` / `attn_gather` / `attn_foscar`).
+* **Paged decode attention (S1, default; `RT_MLX_PAGED_METAL=0` selects the old gather path):** `native/rt/rt_paged_sdpa.cpp` ports MLX 0.32.5's `sdpa_vector` / `sdpa_vector_2pass` kernels with only the K/V address function changed, and mirrors MLX's kernel/`blocks` routing, so decode and short verify (`L ≤ 8`, `L·gqa ≤ 32`) read the paged pool directly instead of gather + concatenate. It is bitwise equal to the gather path: U-BIT 276/276 (`native/rt/tests/run_paged_decode_tests.sh`) and E-ID on 12 real prompts up to 32k context (`examples/rt_s1_gates.rs`). Admitted decode step: 22.40 → 15.77 ms at 8k (1.42×), 59.30 → 19.74 ms at 32k (3.00×). At kernel level it still reads K/V at about half resident-SDPA bandwidth (H-S1a falsified, open work). Prefill chunks keep the gather path (copy is about 3% of a 2048-row chunk). The old serial paged kernel (Arm C) is removed.
+* **Paged verify (S1V, opt-in `RT_MLX_PAGED_VERIFY=1`):** verify steps with 5–16 rows run as causal row groups of `min(8, 32/gqa)` rows through the same kernel. Each group is bitwise equal to MLX on its sub-problem (U-V 40/40). The 9-row verify step is 8.5% faster at 32k. The engine-level tolerance gate (E-V) failed as preregistered: the only token divergences are exact or one-ULP bf16 ties, and arm B's own verify-vs-decode logit gap (median NRMSE 0.055) exceeds the 2e-3 floor. `RT_MLX_PROFILE=1` lines report per-step attention modes (`attn_paged` / `attn_gather` / `attn_foscar` / `attn_paged_verify`).
+* **Speculative-draft pages:** plans must give `ceil((context + query + drafts) / page_tokens)` pages; accepted drafts commit K/V (fixed 2026-11-29; previously an out-of-bounds block-table read).
 * **Compiled fusion & zero-logit decode:** Hot elementwise/activation chains (`silu`, `swiglu`, `sig_mul`, and gated-delta decay/beta) are compiled via `mx::compile(..., shapeless=true)`. Greedy decoding runs `mx::argmax` on-GPU (`4` bytes/step host output).
 * **Speculative verification (`GdnReplay`):** `MlxModelExecutor` supports `draft_count > 0` parallel verification (`L = query_len + D_draft`), partial KV slice writeback, and exact `GdnReplay` state rollback across `RT_LAYER_GATED_DELTA` layers.
 * **Hyperbolic & persistent boundary:** `Q32.31` fixed-point CORDIC (`H^3 x T^2`) and fail-closed active-inference selection live in Rust (`src/cordic.rs`, `src/rt/active_inference.rs`) for addressing, trie matching, eviction, and `DiskSurrealSink` persistence.
@@ -80,10 +82,12 @@ RT_MLX_PROFILE=1 cargo run --release --example rt_v3_gates --features "rt-engine
   profile ~/models/Qwen3.6Cyber
 
 # S1 E-ID (bitwise B vs S1 traces) and gate T (engine decode timing, AC power + quiet machine)
-cargo run --release --example rt_s1_gates --features "rt-engine rt-mlx" -- trace ~/models/Qwen3.6Cyber B_short short
+RT_MLX_PAGED_METAL=0 cargo run --release --example rt_s1_gates --features "rt-engine rt-mlx" -- trace ~/models/Qwen3.6Cyber B_short short
 RT_MLX_PAGED_METAL=1 cargo run --release --example rt_s1_gates --features "rt-engine rt-mlx" -- trace ~/models/Qwen3.6Cyber S1_short short
 cargo run --release --example rt_s1_gates --features "rt-engine rt-mlx" -- compare B_short S1_short
 native/rt/tests/run_s1_timing.sh
+native/rt/tests/run_s1_kernel_bench.sh          # H-S1a kernel level
+native/rt/tests/run_s1v_timing.sh               # S1V verify timing (T-V)
 
 # MoE E2E reference gates
 cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"

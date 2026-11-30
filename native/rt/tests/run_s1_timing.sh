@@ -55,7 +55,7 @@ for prompt in LC8k LC32k; do
             if [ "$arm" = S1 ]; then
                 RT_MLX_PAGED_METAL=1 RT_MLX_PROFILE=1 "$BIN" timing "$CKPT" "$prompt" 2> "$log"
             else
-                env -u RT_MLX_PAGED_METAL RT_MLX_PROFILE=1 "$BIN" timing "$CKPT" "$prompt" 2> "$log"
+                RT_MLX_PAGED_METAL=0 RT_MLX_PROFILE=1 "$BIN" timing "$CKPT" "$prompt" 2> "$log"
             fi
             env_json "end $prompt rep$rep $arm" >> "$RECEIPT"
             env_ok || valid=false

@@ -10,8 +10,8 @@
 //!   RT_MLX_PROFILE=1 rt_s1_gates verify-timing <ckpt> <LC8k|LC32k>  -> prefill + 16 verify steps with D = 8
 //!                                                     (drafts = 8 copies of the query token; gate T-V)
 //!
-//! Arms are selected by environment per process: arm B = RT_MLX_PAGED_METAL unset, arm S1 =
-//! RT_MLX_PAGED_METAL=1. A trace runs each prompt in its own sequence: chunked prefill (2048-token
+//! Arms are selected by environment per process: arm B = RT_MLX_PAGED_METAL=0, arm S1 =
+//! RT_MLX_PAGED_METAL=1 (S1 is the engine default since 2026-11-30; before that, unset meant B). A trace runs each prompt in its own sequence: chunked prefill (2048-token
 //! chunks, identical in both arms) then greedy decode (32 steps for the short set, 16 for the long
 //! set), with final-row logits emitted on every step and hashed.
 #[path = "common/direct.rs"]

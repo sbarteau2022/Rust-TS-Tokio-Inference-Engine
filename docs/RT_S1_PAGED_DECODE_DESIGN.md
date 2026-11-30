@@ -4,7 +4,7 @@ document_type: design
 version: 0.2.0
 date: 2026-11-29
 author: "Claude for Stewart Barteau"
-status: "PROPOSED. Approach approved as owner decision D7 (split-K paged decode kernel, identical greedy plus NRMSE ≤ 2e-3, retire old Arm C). Nothing in this document is implemented."
+status: "S1 LIVE-MEASURED and the engine default since 2026-11-30 (U-BIT 276/276, E-ID bitwise on 12 prompts, H-S1b PASS 1.42x/3.00x; H-S1a FALSIFIED, kernel efficiency is open work). S1V (section 7) implemented, opt-in: U-V and H-S1V pass, E-V failed as preregistered (bf16 ties, MoE amplification). Approach was owner decision D7."
 related_documents:
   - "RT_MASTER_DESIGN_SPEC.md §3.2 S1"
   - "RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md (admitted run 20261129T212719Z)"

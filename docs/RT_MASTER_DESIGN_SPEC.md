@@ -114,6 +114,11 @@ ADMITTED. Also run the Split-KV throughput preregistration gated (decides its H1
 (about 2× SDPA at long context, exploratory). Write new K/V in place into resident buffers and
 attend over a view, or promote Arm C paged decode. Gate: tokens and final logits bitwise equal
 to S0 on the frozen prompts; decode time reported against S0.
+*Status 2026-11-30:* done and default. Paged port of MLX's vector SDPA kernels
+(`native/rt/rt_paged_sdpa.cpp`), bitwise equal to the gather path (U-BIT, E-ID); decode step
+1.42x faster at 8k and 3.00x at 32k (admitted). Kernel-level efficiency vs resident SDPA (H-S1a)
+falsified and open. S1V paged verify opt-in (`RT_MLX_PAGED_VERIFY=1`). See
+RT_S1_PAGED_DECODE_DESIGN.md / _PREREGISTRATION.md.
 
 **S2 — Lazy page assignment with recompute preemption** (ABI v3 T6). The scheduler still
 reserves worst case (`scheduler.rs`). Gate T6: forced page pressure changes no token, pool never

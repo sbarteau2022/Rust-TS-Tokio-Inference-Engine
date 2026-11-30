@@ -1191,7 +1191,9 @@ private:
     }();
     // S1V opt-in (amendment A2): requires RT_MLX_PAGED_METAL=1 as well.
     bool use_paged_verify_ = std::getenv("RT_MLX_PAGED_VERIFY") != nullptr && std::string(std::getenv("RT_MLX_PAGED_VERIFY")) == "1";
-    bool use_paged_metal_ = std::getenv("RT_MLX_PAGED_METAL") != nullptr && std::string(std::getenv("RT_MLX_PAGED_METAL")) == "1";
+    // S1 paged decode is the default (prereg decision rule: U-BIT, E-ID and H-S1b passed);
+    // RT_MLX_PAGED_METAL=0 selects the gather path (arm B) for comparison runs.
+    bool use_paged_metal_ = !(std::getenv("RT_MLX_PAGED_METAL") != nullptr && std::string(std::getenv("RT_MLX_PAGED_METAL")) == "0");
     bool kv_mode_foscar_qdot_ = std::getenv("RT_MLX_KV_MODE") != nullptr && std::string(std::getenv("RT_MLX_KV_MODE")) == "foscar_qdot";
     float ffd_delta_ = (std::getenv("RT_MLX_FFD_DELTA") != nullptr) ? std::strtof(std::getenv("RT_MLX_FFD_DELTA"), nullptr) : 0.0f;
     std::optional<mx::Stream> s_;  // GPU stream, created on the worker thread
