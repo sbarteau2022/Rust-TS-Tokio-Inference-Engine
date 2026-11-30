@@ -28,6 +28,9 @@ Two strikes (two failed cycles without kept gain) or redesign_required: stop and
 Owner request: the machine must be silent on CPU and GPU during timing. `quiet()` in `scripts/frontier/b2_gates.sh` additionally requires GPU device utilization < 10 percent (`ioreg -r -d 1 -c IOAccelerator`, "Device Utilization %") and no `b1_gates.sh` process. Gates, metric, bar (14.573) and all thresholds are unchanged. The three pre-amendment baseline runs (14.947 / 15.353 / 15.024) may have overlapped B1 GPU work (run 2 started as B1's bench began) and are voided: the baseline is re-measured under the amended quiet() and, if its median differs, the bar is re-derived as 0.97 x new median by a further dated amendment before any candidate runs.
 Re-measured under the amended quiet(): 14.880 / 15.050 / 14.971, median 14.971, so the bar is re-derived as 0.97 x 14.971 = 14.522 and the loop was re-set (rev 2) with that bar before any candidate ran. (A first re-measure attempt deadlocked with B1's quiet(), which waits on `b2_gates.sh step` while ours waited on `b1_gates.sh`; the wait for B1 now happens before the gate process starts.)
 
+## Dated amendment A2 (2026-11-30, environment + measurement only; owner-approved, after cycle 1 kept as receipt b10683ce)
+Absolute step_ms bars are confounded by machine-state drift between sessions (same old code measured about 15.0 ms in one session and about 12.9 ms in another). The step gate is replaced by a paired ratio. `scripts/frontier/b2_gates.sh step` builds the committed HEAD in a scratch worktree ($TMPDIR/b2-base, vendor/mlx and db/surreal symlinked, never committed) and the current working tree, then runs them interleaved base,cur,base,cur,base,cur (LC8k, quiet() including GPU-idle before each run) and prints `step_ratio=<median(cur step_ms) / median(base step_ms)>`. Metric `step_ratio=([0-9.]+)`, direction minimize, min 1.0 (must not be slower), repeats 3. Before a cycle both builds are the same code, so the ratio is about 1.0; a kept cycle must lower it beyond measured noise. The suite, ubit and eid gates, their thresholds and the C2/C3 targets (graph_nodes -25 percent, E-ID bitwise, restart/hydration gates) are unchanged. Stored noise and baseline were cleared so they are re-measured under the ratio gate.
+
 ## Scope and gates
 Only these paths may be created or modified by implementation work. `scripts/frontier/b2_gates.sh` is outside the scope.
 
@@ -40,6 +43,6 @@ Only these paths may be created or modified by implementation work. `scripts/fro
  {"name":"suite","cmd":"bash scripts/frontier/b2_gates.sh suite","timeout_sec":3000},
  {"name":"ubit","cmd":"bash scripts/frontier/b2_gates.sh ubit","timeout_sec":1800},
  {"name":"eid","cmd":"bash scripts/frontier/b2_gates.sh eid","timeout_sec":3000},
- {"name":"step","cmd":"bash scripts/frontier/b2_gates.sh step","timeout_sec":2400,"metric":"step_ms=([0-9.]+)","direction":"minimize","min":14.522,"repeats":3}
+ {"name":"step","cmd":"bash scripts/frontier/b2_gates.sh step","timeout_sec":3000,"metric":"step_ratio=([0-9.]+)","direction":"minimize","min":1.0,"repeats":3}
 ]
 ```

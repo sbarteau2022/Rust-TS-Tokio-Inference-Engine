@@ -46,20 +46,40 @@ eid)
     echo "eid=PASS"
     ;;
 step)
+    # Amendment A2: paired ratio. Baseline = committed HEAD built in a scratch worktree; current = working tree.
+    # Runs interleave base,cur,base,cur,base,cur (LC8k); prints step_ratio = median(cur step_ms) / median(base step_ms).
+    TMP=${TMPDIR:-/tmp}; TMP=${TMP%/}; BASE="$TMP/b2-base"; HEAD_SHA=$(git rev-parse HEAD)
+    if [ -d "$BASE" ]; then git -C "$BASE" checkout -q --detach -f "$HEAD_SHA"; else git worktree add -f --detach "$BASE" "$HEAD_SHA" >/dev/null 2>&1; fi
+    mkdir -p "$BASE/vendor" "$BASE/db"
+    ln -sfn "$(pwd)/vendor/mlx" "$BASE/vendor/mlx"
+    [ -e db/surreal ] && ln -sfn "$(pwd)/db/surreal" "$BASE/db/surreal"
+    (cd "$BASE" && cargo build "${FEAT[@]}" --example rt_s1_gates) >/tmp/b2_build_base.log 2>&1 || { tail -20 /tmp/b2_build_base.log; exit 1; }
     cargo build "${FEAT[@]}" --example rt_s1_gates >/tmp/b2_build.log 2>&1 || { tail -20 /tmp/b2_build.log; exit 1; }
-    while pgrep -f "b1_gates.sh|rt-wt-b1" >/dev/null; do sleep 10; done
-    SURREAL_PIDS=$(pgrep -f "\.surrealdb.*surreal-db|surreal-db" || true)
+    BIN_BASE="$BASE/target/release/examples/rt_s1_gates"; BIN_CUR="$(pwd)/target/release/examples/rt_s1_gates"
+    SURREAL_PIDS=$(pgrep -f "surreal-db start" || true)
     trap '[ -n "$SURREAL_PIDS" ] && kill -CONT $SURREAL_PIDS 2>/dev/null || true' EXIT
-    [ -n "$SURREAL_PIDS" ] && kill -STOP $SURREAL_PIDS
+    run_one() {  # $1 = binary, $2 = log; waits for B1 silence, then quiet() (incl. GPU idle) before the run
+        while pgrep -f "b1_gates.sh|rt-wt-b1" >/dev/null; do sleep 10; done
+        [ -n "$SURREAL_PIDS" ] && kill -STOP $SURREAL_PIDS
+        quiet
+        RT_MLX_PROFILE=1 "$1" timing "$HOME/models/Qwen3.6Cyber" LC8k 2>"$2" >/dev/null
+        [ -n "$SURREAL_PIDS" ] && kill -CONT $SURREAL_PIDS
+        awk '/RT_S1_TIMING_DECODE_BEGIN/{on=1; next} /RT_S1_TIMING_DECODE_END/{on=0} on && /RT_PROFILE/ {
+                e=""; w="";
+                for(i=1;i<=NF;i++){ if($i ~ /^eval_ms=/){e=substr($i,9)} if($i ~ /^writeback_ms=/){w=substr($i,14)} }
+                print e+w }' "$2" | sort -n | awk '{a[NR]=$1} END{ if(NR==0){exit 1}
+                m=(NR%2)?a[(NR+1)/2]:(a[NR/2]+a[NR/2+1])/2; printf "%.3f\n", m }'
+    }
+    BS=(); CS=()
+    for i in 1 2 3; do
+        BS+=("$(run_one "$BIN_BASE" /tmp/b2_step_base$i.log)")
+        CS+=("$(run_one "$BIN_CUR" /tmp/b2_step_cur$i.log)")
+    done
     quiet
-    RT_MLX_PROFILE=1 ./target/release/examples/rt_s1_gates timing "$HOME/models/Qwen3.6Cyber" LC8k 2>/tmp/b2_step.log >/dev/null
-    quiet
-    # median of decode_eval_ms + writeback_ms over decode steps (the first decode step is warm-up and is a median outlier)
-    awk '/RT_S1_TIMING_DECODE_BEGIN/{on=1; next} /RT_S1_TIMING_DECODE_END/{on=0} on && /RT_PROFILE/ {
-            e=""; w="";
-            for(i=1;i<=NF;i++){ if($i ~ /^eval_ms=/){e=substr($i,9)} if($i ~ /^writeback_ms=/){w=substr($i,14)} }
-            print e+w }' /tmp/b2_step.log | sort -n | awk '{a[NR]=$1} END{ if(NR==0){print "no decode steps"; exit 1}
-            m=(NR%2)?a[(NR+1)/2]:(a[NR/2]+a[NR/2+1])/2; printf "step_ms=%.3f\n", m }'
+    echo "base_step_ms=${BS[*]} cur_step_ms=${CS[*]}"
+    med() { printf '%s\n' "$@" | sort -n | awk '{a[NR]=$1} END{print a[int((NR+1)/2)]}'; }
+    mb=$(med "${BS[@]}"); mc=$(med "${CS[@]}")
+    awk -v c="$mc" -v b="$mb" 'BEGIN{ printf "step_ratio=%.4f\n", c/b }'
     ;;
 *)
     echo "usage: $0 <suite|ubit|eid|step>"; exit 2 ;;
