@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_set>
 #include <time.h>
 #include <memory>
 #include <optional>
@@ -26,6 +27,23 @@
 namespace rt {
 namespace {
 namespace mx = mlx::core;
+
+// Profile only: number of unevaluated primitive nodes reachable from `outs`
+// (an upper bound on GPU dispatches for the step; fused/no-op primitives inflate it).
+static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs) {
+    std::unordered_set<std::uintptr_t> seen;
+    std::vector<mx::array> stack(outs.begin(), outs.end());
+    size_t n = 0;
+    while (!stack.empty()) {
+        mx::array a = stack.back();
+        stack.pop_back();
+        if (!seen.insert(a.id()).second) continue;
+        if (a.is_available() || !a.has_primitive()) continue;
+        ++n;
+        for (const auto& in : a.inputs()) stack.push_back(in);
+    }
+    return n;
+}
 
 bool ends_with(const std::string& s, const std::string& suffix) {
     return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
@@ -739,12 +757,17 @@ private:
         for (auto& o : kv_out) { outs.push_back(o.k); outs.push_back(o.v); }
         for (auto& o : st_out) { outs.push_back(o.conv); outs.push_back(o.state); }
         const auto t_built = clk::now();
+        timespec cnt0{}, cnt1{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt0);
+        const size_t graph_nodes = profile_ ? rt_count_graph_nodes(outs) : 0;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt1);
+        const double count_cpu_ms = (cnt1.tv_sec - cnt0.tv_sec) * 1e3 + (cnt1.tv_nsec - cnt0.tv_nsec) / 1e6;
         mx::eval(outs);
         mx::synchronize(*s_);
         const auto t_evaled = clk::now();
         timespec cpu1{};
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu1);
-        const double host_cpu_ms = (cpu1.tv_sec - cpu0.tv_sec) * 1e3 + (cpu1.tv_nsec - cpu0.tv_nsec) / 1e6;
+        const double host_cpu_ms = (cpu1.tv_sec - cpu0.tv_sec) * 1e3 + (cpu1.tv_nsec - cpu0.tv_nsec) / 1e6 - count_cpu_ms;
 
         uint32_t accepted = 0;
         if (D_draft == 0) {
@@ -916,11 +939,11 @@ private:
             std::fprintf(stderr,
                          "RT_PROFILE seq=%llu ctx=%u L=%u gather_kv_ms=%.3f read_state_ms=%.3f build_ms=%.3f "
                          "eval_ms=%.3f writeback_ms=%.3f sample_ms=%.3f host_bytes_in=%llu host_bytes_out=%llu "
-                         "attn_paged=%u attn_gather=%u attn_foscar=%u attn_paged_verify=%u host_cpu_ms=%.3f\n",
+                         "attn_paged=%u attn_gather=%u attn_foscar=%u attn_paged_verify=%u host_cpu_ms=%.3f graph_nodes=%zu\n",
                          (unsigned long long)s.seq_id, ctx, L, gather_ms, state_ms,
                          ms(t_start, t_built) - gather_ms - state_ms, ms(t_built, t_evaled), ms(t_evaled, t_written),
                          ms(t_written, t_end), (unsigned long long)bytes_in, (unsigned long long)bytes_out, attn_paged,
-                         attn_gather, attn_foscar, attn_paged_verify, host_cpu_ms);
+                         attn_gather, attn_foscar, attn_paged_verify, host_cpu_ms, graph_nodes);
         }
     }
 
