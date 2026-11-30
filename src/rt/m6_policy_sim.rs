@@ -190,6 +190,8 @@ pub struct Req {
     pub t_ms: u64,
     pub ctx_len: u64,
     pub decode_len: u64,
+    /// Round 2: true iff this request's decode is a tool_call (a tool_result request follows).
+    pub tool_call: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,7 +218,7 @@ struct Seg {
     kind: Kind,
 }
 
-fn service_ms(decode: u64) -> u64 {
+pub fn service_ms(decode: u64) -> u64 {
     200 + decode * 25
 }
 
@@ -304,7 +306,7 @@ fn gen_session(rng: &mut Rng, cfg: &WorkloadCfg, start_ms: u64) -> Session {
             } else {
                 (Kind::ToolCall, rng.exp_capped(40, 80, 400))
             };
-            reqs.push(Req { t_ms: t, ctx_len: pos, decode_len: d });
+            reqs.push(Req { t_ms: t, ctx_len: pos, decode_len: d, tool_call: !last });
             segs.push(Seg { start: pos, end: pos + d, kind: dk });
             pos += d;
             t += service_ms(d);

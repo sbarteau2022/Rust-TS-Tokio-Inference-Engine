@@ -114,6 +114,7 @@ pub mod discover;
 pub mod engine;
 pub mod georesolver;
 pub mod m6_policy_sim;
+pub mod m6_r2_sim;
 pub mod pages;
 pub mod plan;
 pub mod policy;
