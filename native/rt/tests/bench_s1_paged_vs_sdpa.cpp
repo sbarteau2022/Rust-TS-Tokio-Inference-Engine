@@ -10,7 +10,9 @@
 // Exploratory (no hypothesis, labelled): prefill chunk L=2048 at ctx >= 8192, B0 vs B1 only,
 // to size the gather+concatenate share of a prefill chunk.
 //
-// Usage: bench_s1_paged_vs_sdpa [--smoke]
+// Usage: bench_s1_paged_vs_sdpa [--smoke | --gate]
+//   --gate  frontier-loop gate: ctx 32768 only, chain32 for B0 and S1K, 3 rounds x 10 chains,
+//           prints `ratio=<S1K/B0 chain32 median>`; exits 6 if S1K is not bitwise equal to B0.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -61,11 +63,13 @@ bool bitwise_equal(const mx::array& a, const mx::array& b) {
 
 int main(int argc, char** argv) {
     const bool smoke = argc > 1 && std::string(argv[1]) == "--smoke";
+    const bool gate = argc > 1 && std::string(argv[1]) == "--gate";
     const std::string arch = device_arch();
     const std::vector<uint32_t> ctxs = smoke ? std::vector<uint32_t>{2048}
-                                             : std::vector<uint32_t>{512, 2048, 8192, 32768, 131072};
-    const int rounds = smoke ? 1 : 5, singles = smoke ? 3 : 40, chains = smoke ? 1 : 10, warm_s = smoke ? 1 : 20,
-              warm_c = smoke ? 1 : 5;
+                                       : gate  ? std::vector<uint32_t>{32768}
+                                               : std::vector<uint32_t>{512, 2048, 8192, 32768, 131072};
+    const int rounds = smoke ? 1 : gate ? 3 : 5, singles = smoke ? 3 : gate ? 0 : 40, chains = smoke ? 1 : 10,
+              warm_s = smoke ? 1 : gate ? 0 : 20, warm_c = smoke ? 1 : 5;
     const float scale = 1.0f / std::sqrt(float(kD));
     std::printf("{\"schema\":\"rt-s1-kernel-throughput-v1\",\"smoke\":%s,\"arch\":\"%s\",\"Hq\":%d,\"Hkv\":%d,\"D\":%d,"
                 "\"page_tokens\":%d,\"chain\":%u}\n",
@@ -153,6 +157,11 @@ int main(int argc, char** argv) {
             }
         if (smoke) {
             std::printf("{\"ctx\":%u,\"smoke\":\"wiring ok; timings withheld\"}\n", ctx);
+        } else if (gate) {
+            const Stats b0 = stats(c[0]), s1 = stats(c[2]);
+            std::printf("{\"ctx\":%u,\"B0_chain32_us\":%.2f,\"S1K_chain32_us\":%.2f,\"S1K_GBps\":%.1f}\n", ctx, b0.med,
+                        s1.med, 2.0 * kHkv * ctx * kD * 2.0 / (s1.med * 1e3));
+            std::printf("ratio=%.4f\n", s1.med / b0.med);
         } else {
             const double bytes = 2.0 * kHkv * ctx * kD * 2.0;
             const char* names[3] = {"B0", "B1", "S1K"};
@@ -167,7 +176,7 @@ int main(int argc, char** argv) {
         }
 
         // Exploratory: prefill chunk of 2048 query rows (causal) at ctx >= 8192, B0 vs B1.
-        if (!smoke && ctx >= 8192) {
+        if (!smoke && !gate && ctx >= 8192) {
             const int Lq = 2048;
             mx::array qp = mx::astype(mx::random::normal({1, kHq, Lq, kD}), mx::bfloat16);
             mx::array Kp = mx::concatenate({K, mx::astype(mx::random::normal({1, kHkv, Lq, kD}), mx::bfloat16)}, 2);
