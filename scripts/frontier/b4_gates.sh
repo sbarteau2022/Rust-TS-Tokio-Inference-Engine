@@ -42,6 +42,13 @@ contract)
     [ "$n" -ge 4 ] || { echo "contract: only $n superpage tests"; exit 1; }
     echo "contract=PASS"
     ;;
+items)
+    # Amendment A4: items d and e exist and pass (>= 2 tests each: b4_srpt_*, b4_prefixhit_*, b4_memsplit_*).
+    cargo test "${FEAT[@]}" --lib b4_ -- --test-threads=1 2>&1 | grep -E "^test |^test result|FAILED|panicked|^error" | tee "$LOG"
+    if grep -q -E "FAILED|panicked|^error" "$LOG"; then exit 1; fi
+    for k in srpt prefixhit memsplit; do n=$(grep -c -E "^test .*b4_${k}_.* \.\.\. ok" "$LOG"); [ "$n" -ge 2 ] || { echo "items: only $n b4_${k}_ tests"; exit 1; }; done
+    echo "items=PASS"
+    ;;
 replay)
     cargo test "${FEAT[@]}" --lib b4_replay -- --nocapture --test-threads=1 2>&1 \
         | grep -E "B4-REPLAY|^test result|FAILED|panicked|^error" | tee "$LOG"
