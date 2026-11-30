@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <time.h>
 #include <memory>
 #include <optional>
 #include <string>
@@ -589,6 +590,8 @@ private:
         using clk = std::chrono::steady_clock;
         auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         const auto t_start = clk::now();
+        timespec cpu0{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu0);
         double gather_ms = 0.0, state_ms = 0.0;
         uint32_t attn_paged = 0, attn_gather = 0, attn_foscar = 0, attn_paged_verify = 0;  // per-step attention mode counts
         uint64_t bytes_in = 0, bytes_out = 0;
@@ -739,6 +742,9 @@ private:
         mx::eval(outs);
         mx::synchronize(*s_);
         const auto t_evaled = clk::now();
+        timespec cpu1{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu1);
+        const double host_cpu_ms = (cpu1.tv_sec - cpu0.tv_sec) * 1e3 + (cpu1.tv_nsec - cpu0.tv_nsec) / 1e6;
 
         uint32_t accepted = 0;
         if (D_draft == 0) {
@@ -910,11 +916,11 @@ private:
             std::fprintf(stderr,
                          "RT_PROFILE seq=%llu ctx=%u L=%u gather_kv_ms=%.3f read_state_ms=%.3f build_ms=%.3f "
                          "eval_ms=%.3f writeback_ms=%.3f sample_ms=%.3f host_bytes_in=%llu host_bytes_out=%llu "
-                         "attn_paged=%u attn_gather=%u attn_foscar=%u attn_paged_verify=%u\n",
+                         "attn_paged=%u attn_gather=%u attn_foscar=%u attn_paged_verify=%u host_cpu_ms=%.3f\n",
                          (unsigned long long)s.seq_id, ctx, L, gather_ms, state_ms,
                          ms(t_start, t_built) - gather_ms - state_ms, ms(t_built, t_evaled), ms(t_evaled, t_written),
                          ms(t_written, t_end), (unsigned long long)bytes_in, (unsigned long long)bytes_out, attn_paged,
-                         attn_gather, attn_foscar, attn_paged_verify);
+                         attn_gather, attn_foscar, attn_paged_verify, host_cpu_ms);
         }
     }
 
