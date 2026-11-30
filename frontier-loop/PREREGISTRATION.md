@@ -2,14 +2,14 @@
 
 Frozen at stage approval; changes only by dated amendment.
 
-## Baseline (LIVE-MEASURED, 2026-11-29, commit 0f527b5, quiet() and B1 absent)
-step_ms (median over 16 decode steps of eval_ms + writeback_ms, LC8k) = 14.947, 15.353, 15.024; median 15.024. Bar = 0.97 x 15.024 = 14.573 (minimize; every repeat median over 3 repeats must average at or under the bar as the harness computes). Baseline suite = PASS (cargo test, native 8/0, MLX PASS). Profile baseline (evidence/rt-batching-probes): writeback_ms 1.6-2.0 (8k decode), graph_nodes 2973, host_cpu_ms ~7.
+## Baseline (LIVE-MEASURED, 2026-11-30, commit a5bbcea, GPU-idle quiet(), B1 absent)
+step_ms (median over 16 decode steps of eval_ms + writeback_ms, LC8k) = 14.880, 15.050, 14.971; median 14.971. Bar = 0.97 x 14.971 = 14.522 (minimize; every repeat median over 3 repeats must average at or under the bar as the harness computes). Baseline suite = PASS (cargo test, native 8/0, MLX PASS). Profile baseline (evidence/rt-batching-probes): writeback_ms 1.6-2.0 (8k decode), graph_nodes 2973, host_cpu_ms ~7.
 
 ## Hypotheses and falsifiers
 - H-C1: CPU in-place scatter of K/V rows and GDN state into the persistent pools drops writeback_ms to <= 0.3 ms per decode step at 8k and at 32k (median of 16 decode steps, RT_MLX_PROFILE lines), with E-ID bitwise equal. Falsified by writeback_ms > 0.3 at either context or any E-ID difference.
 - H-C2: removing per-step pool re-formation and provably no-op nodes reduces graph_nodes per decode step by >= 25% vs 2,973 (<= 2,229) and host_cpu_ms below baseline beyond run-to-run noise; E-ID bitwise. Falsified by a smaller reduction or no host_cpu_ms change beyond noise.
 - H-C3: persistent boundary state re-attach without rebuild keeps E-ID bitwise and hydration/restart tests green. Falsified by any difference or failing test. Gain reported as measured, none promised.
-- H-STEP: step_ms <= 14.573 (>= 3% below baseline median) at the end of the campaign.
+- H-STEP: step_ms <= 14.522 (>= 3% below baseline median) at the end of the campaign.
 - H-SUITE: cargo test --release --features "rt-engine rt-mlx" green; native run_tests.sh "8 passed, 0 failed"; run_mlx_tests.sh PASS; ubit gate green. A red suite blocks every later gate and any result produced after it is void; failures are never accepted as pre-existing without root cause.
 
 ## Environment
@@ -24,6 +24,10 @@ No claim beyond Qwen3.6Cyber on this Mac; 32k writeback is measured with an ad-h
 ## Stop rules
 Two strikes (two failed cycles without kept gain) or redesign_required: stop and report.
 
+## Dated amendment A1 (2026-11-30, environment only, before any candidate; recorded in rev1, carried into rev2)
+Owner request: the machine must be silent on CPU and GPU during timing. `quiet()` in `scripts/frontier/b2_gates.sh` additionally requires GPU device utilization < 10 percent (`ioreg -r -d 1 -c IOAccelerator`, "Device Utilization %") and no `b1_gates.sh` process. Gates, metric, bar (14.573) and all thresholds are unchanged. The three pre-amendment baseline runs (14.947 / 15.353 / 15.024) may have overlapped B1 GPU work (run 2 started as B1's bench began) and are voided: the baseline is re-measured under the amended quiet() and, if its median differs, the bar is re-derived as 0.97 x new median by a further dated amendment before any candidate runs.
+Re-measured under the amended quiet(): 14.880 / 15.050 / 14.971, median 14.971, so the bar is re-derived as 0.97 x 14.971 = 14.522 and the loop was re-set (rev 2) with that bar before any candidate ran. (A first re-measure attempt deadlocked with B1's quiet(), which waits on `b2_gates.sh step` while ours waited on `b1_gates.sh`; the wait for B1 now happens before the gate process starts.)
+
 ## Scope and gates
 Only these paths may be created or modified by implementation work. `scripts/frontier/b2_gates.sh` is outside the scope.
 
@@ -36,9 +40,6 @@ Only these paths may be created or modified by implementation work. `scripts/fro
  {"name":"suite","cmd":"bash scripts/frontier/b2_gates.sh suite","timeout_sec":3000},
  {"name":"ubit","cmd":"bash scripts/frontier/b2_gates.sh ubit","timeout_sec":1800},
  {"name":"eid","cmd":"bash scripts/frontier/b2_gates.sh eid","timeout_sec":3000},
- {"name":"step","cmd":"bash scripts/frontier/b2_gates.sh step","timeout_sec":2400,"metric":"step_ms=([0-9.]+)","direction":"minimize","min":14.573,"repeats":3}
+ {"name":"step","cmd":"bash scripts/frontier/b2_gates.sh step","timeout_sec":2400,"metric":"step_ms=([0-9.]+)","direction":"minimize","min":14.522,"repeats":3}
 ]
 ```
-
-## Dated amendment A1 (2026-11-30, environment only, before any candidate)
-Owner request: the machine must be silent on CPU and GPU during timing. `quiet()` in `scripts/frontier/b2_gates.sh` additionally requires GPU device utilization < 10 percent (`ioreg -r -d 1 -c IOAccelerator`, "Device Utilization %") and no `b1_gates.sh` process. Gates, metric, bar (14.573) and all thresholds are unchanged. The three pre-amendment baseline runs (14.947 / 15.353 / 15.024) may have overlapped B1 GPU work (run 2 started as B1's bench began) and are voided: the baseline is re-measured under the amended quiet() and, if its median differs, the bar is re-derived as 0.97 x new median by a further dated amendment before any candidate runs.

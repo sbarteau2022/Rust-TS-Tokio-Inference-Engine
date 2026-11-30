@@ -1,6 +1,6 @@
 # B2 owned hot path: design
 
-Status: proposed, 2026-11-30. Baseline (LIVE-MEASURED, commit 0f527b5, LC8k, 3 runs): step_ms 14.947 / 15.353 / 15.024, median 15.024; bar 14.573.
+Status: proposed, 2026-11-30. Baseline (LIVE-MEASURED under GPU-idle quiet(), commit a5bbcea, LC8k, 3 runs): step_ms 14.880 / 15.050 / 14.971, median 14.971; bar 14.522.
 
 ## Problem
 `execute()` in `native/rt/rt_mlx_model_executor.cpp` writes new K/V rows and GDN state back with `mx::slice_update` on the whole pool array between `take_device_array()` and `set_device_array()`, each followed by an extra `mx::eval` + `mx::synchronize`. Decode writeback is 1.6-2.0 ms of about 14.2 ms; a 2048-token prefill chunk spends 55-90 ms. The data moved is tiny; the cost is graph build, two extra evals, and pool re-formation.
@@ -22,7 +22,7 @@ With C1 the pool re-formation nodes vanish. Then count graph nodes per decode st
 Snapshot rows keep buffer and generation across steps; the next plan's state input is a slice of the persistent snapshot array (already no copy). Audit what is rebuilt per step (state/conv slice + reshape + astype for non-bf16) and drop the rebuild where the stored dtype already matches. Gate: E-ID bitwise; restart/hydration tests (native tests, store tests) still pass. Expected gain is small (read_state 0.015 ms); reported as measured.
 
 ## Gates and order
-suite -> ubit -> eid -> step. A red suite blocks everything downstream. Metric step_ms = median over decode steps of eval_ms + writeback_ms (LC8k), bar 14.573. Per-cycle secondary numbers from RT_PROFILE: writeback_ms (8k and 32k), graph_nodes, host_cpu_ms. Evidence labels: gates LIVE-MEASURED; unit/native tests COMPONENT-TESTED.
+suite -> ubit -> eid -> step. A red suite blocks everything downstream. Metric step_ms = median over decode steps of eval_ms + writeback_ms (LC8k), bar 14.522. Per-cycle secondary numbers from RT_PROFILE: writeback_ms (8k and 32k), graph_nodes, host_cpu_ms. Evidence labels: gates LIVE-MEASURED; unit/native tests COMPONENT-TESTED.
 
 ## Falsifiers
 C1: writeback_ms > 0.3 ms at 8k or 32k, or any E-ID difference. C2: node reduction < 25% or host_cpu_ms not below baseline noise. C3: any E-ID or hydration-test difference.
