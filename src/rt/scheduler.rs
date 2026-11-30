@@ -2246,11 +2246,18 @@ mod tests {
         );
     }
 
+    /// B4 candidate configuration (amendment A2): every policy flag this campaign has kept,
+    /// enabled together. Cycles extend this function only; the replay harness above is the
+    /// gate and must not change inside a cycle.
+    fn b4_candidate(_c: &mut SchedulerCore) {}
+
     #[test]
     fn b4_replay_runs_and_prints() {
         for load in [50i64, 80] {
             let base = run_policy(load, |_| {});
             print_replay(load, "baseline", &base);
+            let cand = run_policy(load, b4_candidate);
+            print_replay(load, "candidate", &cand);
         }
     }
 

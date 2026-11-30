@@ -39,7 +39,16 @@ replay)
         | grep -E "B4-REPLAY|^test result|FAILED|panicked|^error" | tee "$LOG"
     if grep -q -E "FAILED|panicked|^error" "$LOG"; then exit 1; fi
     grep -q "^test result: ok\. [1-9][0-9]* passed" "$LOG"
-    [ "$(grep -o "B4-REPLAY load=" "$LOG" | wc -l)" -ge 2 ]
+    [ "$(grep -o "B4-REPLAY load=" "$LOG" | wc -l)" -ge 4 ]
+    # Amendment A2: primary score = candidate P99 TBT at 80% load (minimize);
+    # hard guard = candidate P99 TTFT <= baseline P99 TTFT * 1.02 at every load.
+    v() { grep "B4-REPLAY load=$1 policy=$2 " "$LOG" | sed -E "s/.* $3=([0-9]+).*/\1/"; }
+    for L in 50 80; do
+        b=$(v $L baseline p99_ttft_ms); c=$(v $L candidate p99_ttft_ms)
+        [ -n "$b" ] && [ -n "$c" ] || { echo "replay: missing rows at load $L"; exit 1; }
+        if [ $((c * 100)) -gt $((b * 102)) ]; then echo "TTFT-GUARD-FAIL load=$L candidate=${c}ms baseline=${b}ms"; exit 1; fi
+    done
+    echo "p99_tbt_ms=$(v 80 candidate p99_tbt_ms)"
     echo "replay=PASS"
     ;;
 *)
