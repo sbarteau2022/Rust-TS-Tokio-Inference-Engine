@@ -129,3 +129,6 @@ B2 C2 (2026-11-30): decode graph nodes 2,973 -> 2,213 (-25.6 percent), host_cpu 
 
 ### M6 storage-policy headroom (round 1, COMPONENT-TESTED simulation)
 `src/rt/m6_policy_sim.rs` is a deterministic GPU-free replay of agent workloads (tool loops, shared documents, idle gaps) against a fixed page pool with arms H0 (leaf-LRU), S0 (session-aware), ORACLE-leaf (ceiling) and INF (floor). Run `scripts/bench/m6_policy_headroom.sh`; results, the pre-stated GO/NO-GO rule, verdict and closed-form bounds are in `evidence/rt-m6/HEADROOM.md`. No eviction policy is implemented yet.
+
+### M6 round 2 (storage policy, COMPONENT-TESTED simulation)
+Preregistered (`evidence/rt-m6/PREREG_R2.md`) concurrent-working-set gate (pressure 2.3-3.0x on 10 fresh seeds), relative-spread criterion and a hazard-correct ladder in `src/rt/m6_r2_sim.rs`: headroom GO (6,040 bp), S0' beats H0 (+42 %), R1 beats S0' (+10 %, borderline), R1H (hyperbolic) fails; a 16 GiB SSD tier absorbs most of the policy gain. Crossover: eviction matters only above ~82 / 23 / 6 concurrent sessions at 8k / 32k / 128k. Full tables in `evidence/rt-m6/HEADROOM_R2.md`. Round 1 is unchanged.
