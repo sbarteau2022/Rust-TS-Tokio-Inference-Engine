@@ -1,0 +1,9 @@
+# F_NOCACHE sequential 1 MiB writes + fsync, then F_NOCACHE read-back, python3, macOS, /tmp (APFS). Bounded: 2 GiB, 8 GiB then 48 GiB runs.
+# run 1 (2 GiB then 8 GiB):
+2GiB write+fsync 5.93 GiB/s 6.37 GB/s
+8GiB write+fsync 6.5 GiB/s 6.98 GB/s
+read 3.87 GB/s
+# run 2 (48 GiB):
+48GiB write+fsync 8.36 GiB/s 8.98 GB/s
+read 5.37 GB/s
+# script: /tmp/wbench.py (os.write 1 MiB x N, fcntl F_NOCACHE, fsync, remove)
