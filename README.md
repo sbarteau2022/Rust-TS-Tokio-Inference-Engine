@@ -16,6 +16,7 @@ Rust Control Plane (src/rt/)
   ├── active_inference.rs  ──► Fail-closed Q32.31 lexicographic resource selector, anti-reward-hacking bounds, & ConclusionDag
   ├── georesolver.rs       ──► Geometric coordinate/address resolution helpers
   ├── golden_step.rs       ──► Fixed-point golden-rotation phase step, forced odd so phase addresses cannot alias within a period
+  ├── free_address.rs      ──► Exact integer hyperbolic addresses: reduced words in a free subgroup of SL(2,Z), checked i128, integer distance key
   └── store/               ──► Persistent KV tier (SurrealDB + FlatBuffers schema/kv_blob.fbs + SQLite receipts)
   │
   ▼  C ABI v3 (rt_abi.h / src/rt/abi.rs — typed structs only, zero JSON in C++)
@@ -113,6 +114,7 @@ cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 * [RT_MASTER_DESIGN_SPEC.md](docs/RT_MASTER_DESIGN_SPEC.md) — Master design spec and server-first roadmap (S0–S7)
 * [RT_S1_PAGED_DECODE_DESIGN.md](docs/RT_S1_PAGED_DECODE_DESIGN.md) & [RT_S1_PAGED_DECODE_PREREGISTRATION.md](docs/RT_S1_PAGED_DECODE_PREREGISTRATION.md) — S1 paged decode attention
 * [RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md](docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md) — Metal 4.1 Split-KV throughput (H1 falsified, run 20261129T212719Z)
+* [RT_EXACT_INTEGER_GEOMETRY_DESIGN.md](docs/RT_EXACT_INTEGER_GEOMETRY_DESIGN.md) — Exact integer hyperbolic addressing on a free subgroup of SL(2,Z) (design + preregistration v1.0.0)
 * [NEXT_STEPS.md](docs/NEXT_STEPS.md) — Current v2/v3 milestone log
 
 
@@ -149,3 +151,9 @@ Charges the SSD spill tier for its writes (device queue on an engine-busy clock,
 `golden_step(bits)` forces the increment odd; `GoldenPhase<BITS>` advances with a masked add and `retreat()` is its exact inverse. Measured: at `B = 31` and `B = 32` the natural rounding is already odd (`1_327_217_885` and `2_654_435_769`), so this is defence in depth rather than a repair, and a test fails loudly if either constant ever rounds even. Not wired to a production caller yet. Do **not** apply the odd-forcing to TPPE's `omega_f = 0.1` / `omega_s = 0.05` schedule: its periods are already 1,024x and 2,048x the 262,144-token context, and forcing odd would worsen the frequency error tenfold.
 
 Run `cargo test golden_step` (6 tests). Verified 2026-12-07 on macOS arm64, rustc 1.100.1: the default-feature `cargo test` suite ran 213 tests, 209 passed, 4 ignored (the M6 report generators). The `rt-mlx` / `rt-stores` suite was not run here; it needs the MLX SDK and SurrealDB.
+
+## Exact integer hyperbolic addressing (COMPONENT-TESTED, 2026-12-07)
+
+`src/rt/free_address.rs` gives trie nodes exact integer hyperbolic addresses with no fixed-point real format. Sanov's generators `A = [[1,2],[0,1]]` and `B = [[1,0],[2,1]]` generate a free subgroup of SL(2,Z), so an address is a reduced word in `a, a^-1, b, b^-1` and distinct words are guaranteed distinct matrices: addresses cannot alias. Children are encoded with a self-delimiting code, so any fan-out works and adding a child never changes an existing address. Matrices are derived on demand in checked `i128` and fail closed on overflow. Distance is ranked by the exact integer key `||g^-1 h||_F^2 = 2 cosh d`, which needs no floating point; the shared prefix cancels exactly, so the key's size depends on tree distance, not depth. Displacement grows linearly with depth, unlike the saturating radius in `ctx_trie.rs`.
+
+Design and preregistration: `docs/RT_EXACT_INTEGER_GEOMETRY_DESIGN.md` (hypotheses H1-H8 fixed before the tests ran). Run `cargo test free_address` (8 tests). Verified 2026-12-07 on macOS arm64, rustc 1.100.1: 8/8 passed; the default-feature `cargo test` suite ran 221 tests, 217 passed, 4 ignored. The tests were checked against two deliberate breakages: non-free generators (caught by H1, H6, H7; collision at word length 3) and a disabled reduction check (caught by H1 and `push_refuses_cancellation`). Not wired into `ctx_trie`: that needs a new `GEOMETRY_VERSION`, a dated amendment to the frozen trie preregistration, and sign-off. Hyperbolic plane only (SL(2,Z)); hyperbolic 3-space via SL(2,Z[i]) is not implemented.
