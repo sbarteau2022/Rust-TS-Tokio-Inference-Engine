@@ -112,6 +112,7 @@ pub mod determinism;
 pub mod discover;
 #[cfg(feature = "rt-engine")]
 pub mod engine;
+pub mod free_address;
 pub mod georesolver;
 pub mod golden_step;
 pub mod m6_hazard;
