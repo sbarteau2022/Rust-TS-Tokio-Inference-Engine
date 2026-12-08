@@ -116,7 +116,7 @@ cargo run --release --example rt_moe_gates --features "rt-engine rt-mlx"
 * [RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md](docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md) — Metal 4.1 Split-KV throughput (H1 falsified, run 20261129T212719Z)
 * [RT_EXACT_INTEGER_GEOMETRY_DESIGN.md](docs/RT_EXACT_INTEGER_GEOMETRY_DESIGN.md) — Exact integer hyperbolic addressing on a free subgroup of SL(2,Z) (design + preregistration v1.0.0, Amendment A1)
 * [NEXT_STEPS.md](docs/NEXT_STEPS.md) — Current v2/v3 milestone log
-* [prediction-operator/DESIGN.md](docs/prediction-operator/DESIGN.md) — Prediction operator (PROPOSED, frozen contract): conviction κ as the de-risk observer of the unified MTP / speculative-decode loop (G0 governor + Meta Automaton gate), Elle parity, `ts-rs` bindings
+* [prediction-operator/DESIGN.md](docs/prediction-operator/DESIGN.md) — Prediction operator (PROPOSED, frozen contract): conviction κ as the de-risk observer of the unified MTP / speculative-decode loop (G0 governor + Meta Automaton gate), Elle parity, `ts-rs` bindings; Amendment A1 (2026-12-08) reconciles it with the Kappa Automaton amendment: deviation-scale observation, ρ̂ report gate, reserved seam-κ tag, typed FlatBuffers receipts. Not implemented
 
 
 ## B4 scheduler policy (COMPONENT-TESTED)

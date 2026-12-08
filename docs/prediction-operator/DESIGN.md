@@ -571,3 +571,81 @@ Amendments are appended below with a date, a reason, and new def strings or arm 
 edited, except typo fixes that change no number, constant, law, or gate.
 
 1.0.0 — 2026-11-30 — First frozen version. Adversarial review of the Grok draft folded in (section 3).
+
+## Amendment A1 — 2026-12-08 — reconcile with Kappa Automaton Amendment A1
+
+**Reason.** This design (1.0.0) was frozen earlier on 2026-11-30 than the owner's Kappa Automaton
+Amendment A1 (`KAPPA_AUTOMATON_AMENDMENT-2026-11-30.md`, recovered original, sha256 `af5d6f4e…`).
+That amendment governs where the two disagree. The audit on 2026-12-08 found five conflicts; this
+amendment resolves each one. No constant in 5.1 moves, `CONV_DEF = "asym_logodds_v1"` is unchanged, the
+frozen digest `d8a81ff0…` is unchanged (re-verified 2026-12-08), and all v1.0.0 text above stays as written.
+
+**New def strings.** `OBS_DEF = "spec_accept_dev_v2"` replaces `spec_accept_dev_v1` for the decode loop.
+`OPERATOR_DEF = "pred_op_v2"` replaces `pred_op_v1`. `KAPPA_DEF = "seam_v1"` is reserved. `"spec_accept_dev_v1"`
+and `"pred_op_v1"` are retired unimplemented: no receipt may carry them.
+
+### A1.1 Deviation scale replaces the price/ATR heritage (Kappa A1 §A1.6 FIX + DISCARD)
+
+- The running scale stays: it makes `w` measure how unusual a deviation is *for this key*, which is what
+  keeps a uniformly mediocre proposer from reading permanently strained (risk R3). Raw `|e|` clamped to
+  [0, 1] is rejected for that reason.
+- It is renamed and re-scoped. In `spec_accept_dev_v2` the per-key state is
+  `{ z, step, dev_scale, mu }`, where `dev_scale` is a Wilder mean of `|q − μ_prev|` with n = 22 (the same
+  update as 6's `atr`, applied to deviations, never to prices). Seeding: the first *deviation* sets
+  `dev_scale = |q − μ_prev|`, as 6.2 already required; if that is 0, `w = 0` until a non-zero deviation
+  arrives.
+- The observation is the prediction error `e_t = q − μ_prev` (Kappa A1 names it `e_t`); `adverse = e_t < 0`.
+  `w = min(1, |e_t| / (2·dev_scale_prev))`.
+- `prev_price`, `entry_qty`, `trim_qty`, `target_fraction`, `TRIM_MIN_FRACTION` use, and `elle_price_v1`
+  leave the operator API entirely. They live only in a `#[cfg(test)]` parity module that proves the shared
+  law and the shared Wilder update bit-for-bit against Elle (13.2). The decode path cannot call them.
+- `CONVICTION_ATR_N` keeps its frozen value and digest entry; in the decode path it is read only as the
+  Wilder window `n = 22` of `dev_scale`.
+
+### A1.2 ρ calibration is reported, never applied (Kappa A1 §A1.4)
+
+New report gate **P-R1**: run the superposition-holding estimator (`elle-worker/corpus/canon/papers/
+superposition-holding.md` §3.3: `σ_v² = −Cov(d_k, d_{k+1})`, `σ_w² = Var(d_k) − 2σ_v²`, Bartlett floor) on
+the `e_t` series of the preregistered workload and report `ρ̂ ≈ σ_w/σ_v` with its interval beside the frozen
+0.10. If `ρ̂` is not estimable the report says "not yet estimable". `ρ̂` never feeds back into the law; a
+materially different `ρ̂` is grounds for a new `CONV_DEF` by amendment only. P-R1 is added to 13.4 as a
+required report and to 14 step 8.
+
+### A1.3 Seam κ gets its own tag (Kappa A1 §A1.6 FIX)
+
+`KAPPA_DEF = "seam_v1"` is reserved for the PAMI/PFAR cross-modal seam κ (a third instrument). L7 is
+extended: readings tagged `asym_logodds_v1`, `lex2` and `seam_v1` are never differenced, compared,
+combined, or written to the same series or receipt kind. Seam κ is a forbidden input everywhere in
+section 8, exactly like text κ (L4).
+
+### A1.4 No new floor from `TRIM_MIN_FRACTION` (Kappa A1 §A1.6 UNDECIDED → decided)
+
+The decode loop's floor is L2 (`l_cap ≥ 1`, `lanes_cap ≥ 1`); a second floor would be redundant.
+`TRIM_MIN_FRACTION` stays in 5.1 and the frozen digest only because removing it would change the digest; it
+is used solely by the Elle parity module.
+
+### A1.5 Receipts are typed binary, not JSON (owner rule: no JSON inside the model boundary)
+
+Supersedes the encoding in 9.3 (the field list stays).
+
+- Receipts are a FlatBuffers table `PredictReceipt` in a new `schema/predict_receipt.fbs`, namespace
+  `RtPredict`, beside `schema/kv_blob.fbs`. Ids and Q32.31 values are integer fields; f64 report fields are
+  `double`; digests are 32-byte vectors.
+- `receipt_digest` = SHA-256 over the canonical FlatBuffers bytes (fields written in schema order, no
+  optional defaults elided).
+- Storage: the local append-only receipt file (length-prefixed FlatBuffers records, authoritative) and,
+  with `rt-stores`, the existing SQLite `rt_store_receipt` table (`kind = "predict"`, `detail` = the
+  FlatBuffers bytes).
+- `ts-rs` (section 11) generates display types for TypeScript only; it is not a storage format.
+- Elle fixtures (13.2): the generator runs outside the model boundary and only drives Elle's own code; it
+  writes plain-text lines of hex `f64::to_bits` values plus integer fields, not JSON/JSONL. The Rust parity
+  test parses those lines.
+
+### A1.6 Branch and merge
+
+Rebased onto `main` with only this document and its README entry (`docs/RT_MASTER_TODO.md` was already on
+`main`, byte-identical). Merge requires owner sign-off on this amendment. Kappa A1 §A1.7's condition that
+WO-A first restore the repository is met. No code is written against this design until it is merged.
+
+1.0.0-A1 — 2026-12-08 — Amendment A1: deviation scale, ρ̂ report gate P-R1, seam κ tag, no TRIM floor,
+typed FlatBuffers receipts; new `OBS_DEF` and `OPERATOR_DEF`.
