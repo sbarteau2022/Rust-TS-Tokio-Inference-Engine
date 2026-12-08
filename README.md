@@ -17,7 +17,7 @@ Rust Control Plane (src/rt/)
   ├── georesolver.rs       ──► Geometric coordinate/address resolution helpers
   ├── golden_step.rs       ──► Fixed-point golden-rotation phase step, forced odd so phase addresses cannot alias within a period
   ├── free_address.rs      ──► Exact integer hyperbolic addresses: reduced words in a free, cusp-free subgroup of SL(2,Z), checked i128, integer distance key
-  ├── predict/          ──► Prediction operator (feature rt-predict, off until QUALIFIED): frozen conviction law, Q32.31 control projection, decode observation adapter, Elle parity; operator not built yet
+  ├── predict/          ──► Prediction operator (feature rt-predict, off until QUALIFIED): conviction law, Q32.31 projection, decode adapter, operator + caps, FlatBuffers receipts, Elle parity; not wired yet
   └── store/               ──► Persistent KV tier (SurrealDB + FlatBuffers schema/kv_blob.fbs + SQLite receipts)
   │
   ▼  C ABI v3 (rt_abi.h / src/rt/abi.rs — typed structs only, zero JSON in C++)
@@ -190,3 +190,31 @@ Mutation checks:
 - Equivalent, so not caught, and safe: zero error counted as a strain (the weight is 0, so direction has no effect); a second weight cap (the law already clamps to [0, 1]).
 
 Not built: the operator and caps, FlatBuffers receipts, live Elle D1 replay (P-E2), and wiring into the loop.
+
+## Prediction operator, step 3: operator, caps and receipts (COMPONENT-TESTED, 2026-12-08)
+
+`src/rt/predict/operator.rs` is the operator itself.
+- **State and lifecycle.** It keeps state per (sequence, proposer key) in a `BTreeMap`, with no clock and no RNG. State is fresh at `admit` and dropped at `release`.
+- **Caps.** Each observation turns draft acceptance into de-risk-only caps on speculation depth and MTP lanes: `cap = max(1, floor(base * min(kappa_q, 1/2) / (1/2)))`. Caps come from the Q32.31 kappa only, equal the base while kappa >= 1/2, and shrink in proportion below that.
+- **Validation and skips.** `l_base` must be in `1..=16`. No drafts, invalid counts, cancels and rollback failures are skipped without touching state.
+
+`src/rt/predict/receipts.rs` writes one typed FlatBuffers receipt per observe or skip (`schema/predict_receipt.fbs`, file id `RTPR`; Amendment A1.5, no JSON). Every field is always written in a fixed order, and `receipt_digest` is SHA-256 of the bytes. The local log stores `u32 length | bytes | digest` records and refuses to load on any digest mismatch or truncation. The operator has no clock, so the caller measures `operator_ns` and passes it in.
+
+Run `cargo test --features rt-predict predict` (38 tests: P-C1 to P-C7, P-E1). Verified 2026-12-08 on macOS arm64, rustc 1.100.1: 38/38 passed.
+
+P-C5 (laws):
+- L1, L2: caps stay in `1..=base` over the whole kappa range, for every base.
+- L3: one observation from neutral cuts at most `ceil(0.149 * base)`. Adversarial streams reached Strained 1,309 times, never fewer than 7 observations after z >= 0.
+- L9: at 7,102 boundary z values where f64 kappa would round to a different cap, the operator followed Q32.31 every time.
+- L12: under the pooled key, swapping proposer labels gives identical readings.
+- L14: absent or released state means cap = base.
+- R3: a proposer that fails every time is not driven to Strained (min z -0.86). Kappa reads deterioration relative to the proposer's own history, as the design states.
+
+P-C7 (receipts):
+- The same 4,000-step stream produces identical receipt bytes and digests; a different stream does not.
+- Every field round-trips.
+- A pinned golden digest guards the encoding.
+
+Mutation checks: eight mutations, all caught. They are: the L2 floor removed, the cap allowed above base, release keeping state, a skip resetting state, invalid counts misreported, a receipt field dropped, the log ignoring digests, and caps computed from f64 kappa.
+
+Not built: live Elle D1 replay (P-E2), the `src/rt/gate` automaton port, ts-rs bindings, and wiring into the scheduler.
