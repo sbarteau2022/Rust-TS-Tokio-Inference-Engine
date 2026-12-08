@@ -15,6 +15,7 @@ Rust Control Plane (src/rt/)
   ├── ctx_trie.rs          ──► L0/L1 typed context trie & Q32.31 (H^3 x T^2 LorentzVector) addressing (src/cordic.rs)
   ├── active_inference.rs  ──► Fail-closed Q32.31 lexicographic resource selector, anti-reward-hacking bounds, & ConclusionDag
   ├── georesolver.rs       ──► Geometric coordinate/address resolution helpers
+  ├── golden_step.rs       ──► Fixed-point golden-rotation phase step, forced odd so phase addresses cannot alias within a period
   └── store/               ──► Persistent KV tier (SurrealDB + FlatBuffers schema/kv_blob.fbs + SQLite receipts)
   │
   ▼  C ABI v3 (rt_abi.h / src/rt/abi.rs — typed structs only, zero JSON in C++)
@@ -140,3 +141,11 @@ Preregistered (`evidence/rt-m6/PREREG_R2.md`) concurrent-working-set gate (press
 ### M6 round 3 (spill cost, COMPONENT-TESTED simulation)
 Charges the SSD spill tier for its writes (device queue on an engine-busy clock, measured write speed 6.4-9.0 GB/s, endurance against 600 TBW) in `src/rt/m6_r2_sim.rs` (`SpillCfg`/`replay3`; `replay2` unchanged). Result (`evidence/rt-m6/SPILL_COST_R3.md`): the 80 % prefill cut survives the bandwidth charge (80.5 % H0, 80.9 % S0') but spill-all writes 0.78 TiB per busy hour and burns a 600 TBW drive in 29 days of saturated load; admissible spill rate for a 3-year life is 6.3 MB/s / duty cycle, about 9 % of S0' evictions at 24/7. Chain-closed capped spill keeps 46-74 % of the gain for 15-48 % of the bytes; value ranking adds nothing over a first-come cap; a 64 GiB write-once tier reaches the no-eviction floor with 0.21 TiB per trace.
 `src/rt/m6_hazard.rs` + `SchedulerCore::set_session_policy` put S0' (hazard-correct, session-aware leaf-first eviction) and the chain-closed budgeted spill rule into the real scheduler behind a default-OFF flag (flag off reproduces LRU exactly; no production caller yet; driver must `drain_spills` before `engine.run`). R1 and R1H are not implemented.
+
+## Golden-step phase addressing (COMPONENT-TESTED, 2026-12-07)
+
+`src/rt/golden_step.rs` closes the aliasing hole for fixed-point golden-rotation phases. The twister schedule `theta_t = 2*pi*frac(t*phi)` quantizes to an integer increment `D = round(phi^-1 * 2^B)` in a `B`-bit phase register, so the orbit is periodic with period `2^B / gcd(D, 2^B)`. That gcd is 1 exactly when `D` is odd, and then `t -> t*D mod 2^B` is a bijection: no two steps below `2^B` share an address. An even `D` collapses the period and makes distant steps collide exactly, which the SurrealDB schema cannot catch (`atom_address_revision_unique` is keyed by atom, not address).
+
+`golden_step(bits)` forces the increment odd; `GoldenPhase<BITS>` advances with a masked add and `retreat()` is its exact inverse. Measured: at `B = 31` and `B = 32` the natural rounding is already odd (`1_327_217_885` and `2_654_435_769`), so this is defence in depth rather than a repair, and a test fails loudly if either constant ever rounds even. Not wired to a production caller yet. Do **not** apply the odd-forcing to TPPE's `omega_f = 0.1` / `omega_s = 0.05` schedule: its periods are already 1,024x and 2,048x the 262,144-token context, and forcing odd would worsen the frequency error tenfold.
+
+Run `cargo test golden_step` (6 tests). Verified 2026-12-07 on macOS arm64, rustc 1.100.1: the default-feature `cargo test` suite ran 213 tests, 209 passed, 4 ignored (the M6 report generators). The `rt-mlx` / `rt-stores` suite was not run here; it needs the MLX SDK and SurrealDB.

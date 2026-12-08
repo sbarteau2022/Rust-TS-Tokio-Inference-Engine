@@ -113,6 +113,7 @@ pub mod discover;
 #[cfg(feature = "rt-engine")]
 pub mod engine;
 pub mod georesolver;
+pub mod golden_step;
 pub mod m6_hazard;
 pub mod m6_policy_sim;
 pub mod m6_r2_sim;
