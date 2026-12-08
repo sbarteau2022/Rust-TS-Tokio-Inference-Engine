@@ -1,0 +1,44 @@
+
+## D1 shuffle invariance (ordered vs shuffled, same angle multiset)
+golden   Random ordered +0.00752 ± 0.00009  shuffled +0.00745 ± 0.00011  -> invariant
+golden   Coherent ordered +0.00069 ± 0.00080 (zero)  shuffled +0.00277 ± 0.00135 (zero)  -> invariant
+golden   Ar09 ordered +0.00615 ± 0.00013  shuffled +0.00797 ± 0.00010  -> neither
+cyc_out  Random ordered +0.00161 ± 0.00009  shuffled +0.00155 ± 0.00010  -> invariant
+cyc_out  Coherent ordered -0.00008 ± 0.00004 (zero)  shuffled -0.00009 ± 0.00010 (zero)  -> invariant
+cyc_out  Ar09 ordered +0.00067 ± 0.00010  shuffled +0.00160 ± 0.00014  -> neither
+
+## D2 band null (inside the band, ordered)
+cyc_in   Random -0.00001 ± 0.00000 (zero)
+cyc_in   Coherent -0.00002 ± 0.00004 (zero)
+cyc_in   Ar09 -0.00000 ± 0.00000 (zero)
+cyc8_in  Random -0.00002 ± 0.00001 (zero)
+cyc8_in  Coherent +0.00003 ± 0.00003 (zero)
+cyc8_in  Ar09 -0.00001 ± 0.00001 (zero)
+
+## D3 band edge (fixed angle; predicted edge arccos(0.4) = 66.42 deg)
+ 60 deg Random +0.00000 ± 0.00001 (zero)
+ 60 deg Coherent +0.00000 ± 0.00004 (zero)
+ 64 deg Random -0.00000 ± 0.00001 (zero)
+ 64 deg Coherent +0.00000 ± 0.00004 (zero)
+ 66 deg Random -0.00001 ± 0.00000 (zero)
+ 66 deg Coherent +0.00000 ± 0.00004 (zero)
+ 68 deg Random +0.00001 ± 0.00001 (zero)  (reported, not scored)
+ 68 deg Coherent +0.00002 ± 0.00004 (zero)  (reported, not scored)
+ 70 deg Random +0.00000 ± 0.00001 (zero)  <- D3 FAILS
+ 70 deg Coherent +0.00003 ± 0.00004 (zero)  <- D3 FAILS
+ 75 deg Random +0.00066 ± 0.00001
+ 75 deg Coherent +0.00912 ± 0.00023
+
+## Reported, not scored: coherence effect outside the band (ordered)
+golden   coherent/random = 0.09, ar09/random = 0.82
+cyc_out  coherent/random = -0.05, ar09/random = 0.42
+75       coherent/random = 13.75, ar09/random = 1.01
+
+D1 all invariant: false; D1 any collapse: false; D2 all zero: true; D2 any positive: false; D3 holds: false
+VERDICT: MIXED
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 226 filtered out; finished in 1.77s
+
+
+
+
