@@ -10,9 +10,13 @@
 pub mod fixed;
 pub mod law;
 pub mod observe;
+pub mod operator;
+pub mod receipts;
 
 #[cfg(test)]
 mod elle_parity;
+#[cfg(test)]
+mod operator_tests;
 #[cfg(test)]
 mod tests;
 
