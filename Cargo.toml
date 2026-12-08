@@ -15,6 +15,8 @@ mtp-phase-timing = []
 rt-engine = []
 # Prediction operator (docs/prediction-operator/DESIGN.md). Off until QUALIFIED.
 rt-predict = []
+# TypeScript display types for the prediction operator via ts-rs (design section 11). Dev-only.
+ts-bindings = ["rt-predict", "dep:ts-rs"]
 # Stores slice 1+: SurrealDB KV tier + Disk FlatBuffers + restart, SQLite receipts (src/rt/store).
 rt-stores = ["rt-engine", "dep:rusqlite"]
 # MLX-backed rt executor (native/rt/rt_mlx_executor.cpp, rt_mlx_model_executor.cpp).
@@ -36,6 +38,7 @@ hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio
 http-body-util = "=0.1.5"
 tokio-stream = { version = "=0.1.19", default-features = false }
 
+ts-rs = { version = "=12.0.1", optional = true }
 rusqlite = { version = "0.37", features = ["bundled"], optional = true }
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
 

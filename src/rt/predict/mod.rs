@@ -7,6 +7,8 @@
 //! `elle_parity` module (gate P-E1). The operator, caps, receipts and wiring are not built.
 //! Feature `rt-predict` stays off until QUALIFIED.
 
+#[cfg(feature = "ts-bindings")]
+pub mod bindings;
 pub mod fixed;
 pub mod law;
 pub mod observe;
