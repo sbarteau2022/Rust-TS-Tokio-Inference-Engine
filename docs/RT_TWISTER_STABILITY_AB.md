@@ -91,4 +91,7 @@ capture` on the main Mac and is a separate run.
 
 # 8. Amendments
 
-None.
+**A1 (2026-12-08, before any A/B code was written).** Label error in section 4: arm `cyc8_in`
+alternates +45° and −45°, which is period 2, not period 8. The arm runs exactly as described (the
+alternating ±45° sequence), keeps its name for traceability, and stays under D2 unchanged. No rule,
+threshold or arm is otherwise changed.
