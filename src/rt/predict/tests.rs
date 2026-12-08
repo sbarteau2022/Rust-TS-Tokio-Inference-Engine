@@ -185,3 +185,106 @@ fn p_c4_kappa_q_error_bound_and_status_agreement() {
               status disagreements within one Q step of a threshold: {near_threshold:?}");
     assert!(max_err <= bound, "max error {max_err:e} exceeds 2^-28");
 }
+
+// ---------- P-C6 spec_accept_dev_v2 adapter (Amendment A1.1) ----------
+// Expected values are written out from the formulas, not by calling the code under test.
+
+use super::observe::{observe_spec, AdapterSkip, ConvState, SpecState, MAX_DRAFTS};
+
+fn s_unit() -> f64 {
+    (ASYM_RHO * ASYM_Z_MAX) / PHI
+}
+fn strain_impulse() -> f64 {
+    -(PHI * s_unit())
+}
+fn recover_impulse() -> f64 {
+    s_unit() / PHI
+}
+
+#[test]
+fn p_c6_first_observation_sets_the_level_and_takes_no_step() {
+    let o = observe_spec(&SpecState::FRESH, 4, 4).unwrap();
+    assert_eq!(o.q, 1.0);
+    assert_eq!(o.e, None);
+    assert_eq!(o.state, SpecState { conv: ConvState::FRESH, mu: Some(1.0) });
+}
+
+#[test]
+fn p_c6_first_deviation_seeds_the_scale_at_half_weight() {
+    let st = SpecState { conv: ConvState::FRESH, mu: Some(1.0) };
+    let o = observe_spec(&st, 4, 2).unwrap();
+    let e = 0.5 - 1.0;
+    assert_eq!(o.e, Some(e));
+    // scale_prev = |e| = 0.5, so w = 0.5 / (2 * 0.5) = 0.5; adverse (e < 0) is a strain.
+    let z = (1.0 - ASYM_RHO) * 0.0 + 0.5 * strain_impulse();
+    assert_eq!(o.state.conv.z.to_bits(), z.to_bits());
+    assert_eq!(o.state.conv.step, 1);
+    assert_eq!(o.state.conv.dev_scale.to_bits(), (0.5f64 + (0.5 - 0.5) / 22.0).to_bits());
+    assert_eq!(o.state.mu.unwrap().to_bits(), (1.0f64 + (0.5 - 1.0) / 22.0).to_bits());
+}
+
+#[test]
+fn p_c6_zero_error_is_a_leak_only_recover_step() {
+    let st = SpecState { conv: ConvState { z: -1.2, step: 5, dev_scale: 0.4 }, mu: Some(0.5) };
+    let o = observe_spec(&st, 8, 4).unwrap();
+    assert_eq!(o.e, Some(0.0));
+    assert_eq!(o.state.conv.z.to_bits(), ((1.0 - ASYM_RHO) * -1.2 + 0.0 * recover_impulse()).to_bits());
+    assert_eq!(o.state.conv.dev_scale.to_bits(), (0.4f64 + (0.0 - 0.4) / 22.0).to_bits());
+    assert_eq!(o.state.mu, Some(0.5));
+}
+
+#[test]
+fn p_c6_all_rejected_and_all_accepted() {
+    let st = SpecState { conv: ConvState { z: 0.3, step: 3, dev_scale: 0.1 }, mu: Some(0.6) };
+    // A = 0: e = -0.6, w = min(1, 0.6 / 0.2) = 1, full strain.
+    let lo = observe_spec(&st, 5, 0).unwrap();
+    assert_eq!(lo.q, 0.0);
+    assert_eq!(lo.state.conv.z.to_bits(), ((1.0 - ASYM_RHO) * 0.3 + 1.0 * strain_impulse()).to_bits());
+    // A = D: e = 1 - 0.6 = 0.4 (rounded), w = min(1, 0.4 / 0.2) = 1, full recovery.
+    let hi = observe_spec(&st, 5, 5).unwrap();
+    assert_eq!(hi.q, 1.0);
+    assert_eq!(hi.state.conv.z.to_bits(), ((1.0 - ASYM_RHO) * 0.3 + 1.0 * recover_impulse()).to_bits());
+}
+
+#[test]
+fn p_c6_zero_first_deviation_waits_for_a_nonzero_one() {
+    let st = SpecState { conv: ConvState::FRESH, mu: Some(0.5) };
+    let a = observe_spec(&st, 4, 2).unwrap(); // e = 0 at step 0: w = 0, scale stays 0
+    assert_eq!((a.state.conv.z, a.state.conv.step, a.state.conv.dev_scale), (0.0, 1, 0.0));
+    let b = observe_spec(&a.state, 4, 1).unwrap(); // e = 0.25 - 0.5 = -0.25: seeds, w = 0.5
+    assert_eq!(b.state.conv.z.to_bits(), ((1.0 - ASYM_RHO) * 0.0 + 0.5 * strain_impulse()).to_bits());
+    assert_eq!(b.state.conv.dev_scale.to_bits(), (0.25f64 + (0.25 - 0.25) / 22.0).to_bits());
+}
+
+#[test]
+fn p_c6_skips_leave_no_observation() {
+    let st = SpecState { conv: ConvState { z: -0.7, step: 2, dev_scale: 0.2 }, mu: Some(0.4) };
+    assert_eq!(observe_spec(&st, 0, 0), Err(AdapterSkip::NoDrafts));
+    assert_eq!(observe_spec(&st, 3, 4), Err(AdapterSkip::InvalidCounts));
+    assert_eq!(observe_spec(&st, MAX_DRAFTS + 1, 1), Err(AdapterSkip::InvalidCounts));
+    assert!(observe_spec(&st, MAX_DRAFTS, MAX_DRAFTS).is_ok());
+}
+
+#[test]
+fn p_c6_any_valid_count_stream_stays_inside_the_rails() {
+    let mut rng = Mix(0xADA_97E2);
+    let mut st = SpecState::FRESH;
+    for _ in 0..200_000 {
+        let d = 1 + (rng.next() % u64::from(MAX_DRAFTS)) as u32;
+        let a = (rng.next() % (u64::from(d) + 1)) as u32;
+        st = observe_spec(&st, d, a).unwrap().state;
+        assert!(st.conv.z > RAIL_LO && st.conv.z < RAIL_HI, "left the interval: {}", st.conv.z);
+        assert!(st.conv.dev_scale.is_finite() && st.conv.dev_scale >= 0.0);
+    }
+}
+
+#[test]
+fn p_c6_step_zero_always_seeds_from_the_first_move() {
+    // Elle seeds on `step === 0 || atr === 0`: a state at step 0 with a stale non-zero scale (for
+    // example a restored row) must still seed from the move itself, giving w = 0.5.
+    let st = ConvState { z: 0.0, step: 0, dev_scale: 0.3 };
+    let o = super::observe::observe_return(&st, -0.1, true);
+    assert_eq!(o.z.to_bits(), ((1.0 - ASYM_RHO) * 0.0 + 0.5 * strain_impulse()).to_bits());
+    assert_eq!(o.dev_scale.to_bits(), (0.1f64 + (0.1 - 0.1) / 22.0).to_bits());
+    assert_eq!(o.step, 1);
+}
