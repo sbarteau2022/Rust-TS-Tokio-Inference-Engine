@@ -649,3 +649,33 @@ WO-A first restore the repository is met. No code is written against this design
 
 1.0.0-A1 — 2026-12-08 — Amendment A1: deviation scale, ρ̂ report gate P-R1, seam κ tag, no TRIM floor,
 typed FlatBuffers receipts; new `OBS_DEF` and `OPERATOR_DEF`.
+
+## Amendment A2 — 2026-12-08 — f64 kappa parity bound is 2 ulp (owner sign-off 2026-12-08)
+
+**Reason.** Gate P-E1 (13.2) and finding A5 bounded Rust-vs-Elle f64 kappa and target fraction at
+"≤ 1 ulp". The first parity run (fixture `elle_conviction_v1`, elle-worker `58b1ee93`, Node v26.0.0,
+macOS arm64, rustc 1.100.1) measured a maximum of **2 ulp**. Root cause: V8's `Math.exp` and Apple
+libm's `exp` each round within about 1 ulp of the true value, but not identically. For
+`z = 0xBFD7E72C173645AC`, `exp(-z)` is `0x3FF73E9EE14A3D52` in V8 and `…3D53` in Rust. That 1-ulp gap
+passes through `1 + e` and the reciprocal, giving kappa `0x3FDA17BEB90D5AAB` (Elle) vs `…5AA9` (Rust),
+2 ulp apart. A5's 1-ulp figure did not account for that propagation. The port is not wrong: z is
+bit-identical on every record.
+
+**Measured** over 18,310 `observeCycle` records and 17,775 replay bars: kappa identical on 95.5%,
+1 ulp on 3.2%, 2 ulp on 1.3%, never more. Target fraction has the same spread (it is `kappa / 0.5`).
+Zero trim differences.
+
+**Change.** In P-E1, kappa, target fraction, replay `finalKappa` and `minKappa` must agree within
+**2 ulp**. The test reports the maximum and the histogram on every run. Everything else stays bitwise:
+the 408-case `stepAsymmetricZ` grid; `z`, `step`, `dev_scale`/`atr` and `prev_price` on every record;
+status; and **every trim**. The trim check is now unconditional (A5 had allowed a trim to differ if
+caused by a kappa ulp; the run showed none, so that allowance is withdrawn). A pinned test checks the
+root-cause example: Rust's `exp(-z)` is within 1 ulp of V8's recorded value, and the two kappas are
+within 2 ulp.
+
+**Unchanged.** Law L9 already keeps f64 kappa out of every control decision; the control path uses
+only the Q32.31 projection (5.4), which is integer arithmetic and identical on every platform. No
+constant, digest, `CONV_DEF`, `OBS_DEF` or `OPERATOR_DEF` moves.
+
+1.0.0-A2 — 2026-12-08 — Amendment A2: P-E1 f64 kappa / target-fraction bound 2 ulp (measured,
+root-caused to libm `exp`); trim parity made unconditional.

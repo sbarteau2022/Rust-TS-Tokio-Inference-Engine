@@ -17,7 +17,7 @@ Rust Control Plane (src/rt/)
   ├── georesolver.rs       ──► Geometric coordinate/address resolution helpers
   ├── golden_step.rs       ──► Fixed-point golden-rotation phase step, forced odd so phase addresses cannot alias within a period
   ├── free_address.rs      ──► Exact integer hyperbolic addresses: reduced words in a free, cusp-free subgroup of SL(2,Z), checked i128, integer distance key
-  ├── predict/          ──► Prediction operator (feature rt-predict, off until QUALIFIED): frozen conviction law + Q32.31 control projection; operator not built yet
+  ├── predict/          ──► Prediction operator (feature rt-predict, off until QUALIFIED): frozen conviction law, Q32.31 control projection, decode observation adapter, Elle parity; operator not built yet
   └── store/               ──► Persistent KV tier (SurrealDB + FlatBuffers schema/kv_blob.fbs + SQLite receipts)
   │
   ▼  C ABI v3 (rt_abi.h / src/rt/abi.rs — typed structs only, zero JSON in C++)
@@ -167,3 +167,26 @@ Run `cargo test free_address` (11 tests). Verified 2026-12-08 on macOS arm64, ru
 `src/rt/predict/` (Cargo feature `rt-predict`, off by default) starts the prediction operator specified in `docs/prediction-operator/DESIGN.md` (v1.0.0 + Amendment A1). Step 1 of its implementation order is built: `law.rs` holds the frozen conviction law `CONV_DEF = "asym_logodds_v1"` (`z' = (1 - rho) z + w * impulse`, strain impulse `phi^2` times the recovery impulse), and `fixed.rs` holds the Q32.31 control projection (`z_q`, `kappa_q` via the existing hyperbolic CORDIC `exp_neg`, `status_q`). Control decisions may use only the Q32.31 values; f64 kappa is report-only. The canonical constants string is built from the constants themselves, so changing any constant breaks its frozen SHA-256 digest.
 
 Run `cargo test --features rt-predict predict` (12 tests: gates P-C1 to P-C4). Verified 2026-12-08 on macOS arm64, rustc 1.100.1: 12/12 passed. Every anchor in design section 5.3 reproduces, bit-exact where the design says so. The `kappa_q` error over 10,001 points on `[-3, 1.146]` is at most `8.6e-10` (bound `2^-28 = 3.7e-9`), and status agrees at every point. Five mutations each fail at least one gate: rho `0.10 -> 0.11`, symmetric impulses, `CHARGED_Z_Q` off by one, the `kappa_q` branch swapped, and the leak reassociated as `z - rho z`. Full suites: default `cargo test` 220 passed, 4 ignored; `cargo test --features rt-predict` 232 passed, 4 ignored. Not built: the observation adapter (`spec_accept_dev_v2`), the operator and caps, FlatBuffers receipts, Elle parity fixtures, and wiring into the loop. No throughput claim.
+
+## Prediction operator, step 2: observation adapter and Elle parity (COMPONENT-TESTED, 2026-12-08; Amendment A2)
+
+`src/rt/predict/observe.rs` adds the shared observation core (`observe_return`, Elle's `observeCycle` once the return is known) and the decode loop's adapter `spec_accept_dev_v2`. Each completed verify step with `D` drafted tokens and `A` accepted gives the rate `q = A/D`. The first observation only sets the level `mu`. After that the prediction error `e = q - mu` drives one step of the conviction law, weighted by `|e|` against a running deviation scale. `D = 0` and counts outside `0 <= A <= D <= 16` are skipped without changing state. The decode path has no price, quantity or trim field (Amendment A1.1).
+
+Elle parity (gate P-E1) is test-only. `scripts/predict/gen_elle_vectors.mjs` imports Elle's unmodified `recovery.ts` and `conviction.ts` (elle-worker `58b1ee93`, sha256 pinned in the fixture header) and drives them over a 408-case step grid and 1,200 seeded price paths, 200 of them trends that reach Strained and Charged. It writes `fixtures/predict/elle_conviction_v1.txt` as hex-bit text, no JSON. Regenerating is byte-identical. `src/rt/predict/elle_parity.rs` replays every record through the same Rust law.
+
+Run `cargo test --features rt-predict predict` (24 tests: P-C1 to P-C4, P-C6, P-E1). Verified 2026-12-08 on macOS arm64, rustc 1.100.1, Node v26.0.0: 24/24 passed.
+
+Bitwise on all 18,310 observations, 1,196 replays and 17,775 replay bars (1,601 Strained, 1,410 Charged):
+- the step grid;
+- `z`, step count, scale and previous price;
+- status;
+- every trim;
+- every replay summary.
+
+f64 kappa is not bitwise. It is identical on 95.5% of records, 1 ulp apart on 3.2% and 2 ulp apart on 1.3%. The cause is libm, not the port: V8's `Math.exp` and Apple's `exp` differ by 1 ulp, and that gap passes through `1 + e` and the reciprocal. A pinned test shows V8's `exp` value run through Rust's arithmetic reproduces Elle's kappa exactly. Amendment A2 (owner sign-off) sets the kappa and target-fraction bound to 2 ulp and makes trim parity unconditional. Control never uses f64 kappa (law L9).
+
+Mutation checks:
+- Caught: Wilder window 22 to 21; first observation taking a step; invalid prices overwriting the previous price; seeding only on a zero scale.
+- Equivalent, so not caught, and safe: zero error counted as a strain (the weight is 0, so direction has no effect); a second weight cap (the law already clamps to [0, 1]).
+
+Not built: the operator and caps, FlatBuffers receipts, live Elle D1 replay (P-E2), and wiring into the loop.
