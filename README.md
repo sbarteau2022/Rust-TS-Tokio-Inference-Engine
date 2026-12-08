@@ -17,7 +17,7 @@ Rust Control Plane (src/rt/)
   ├── georesolver.rs       ──► Geometric coordinate/address resolution helpers
   ├── golden_step.rs       ──► Fixed-point golden-rotation phase step, forced odd so phase addresses cannot alias within a period
   ├── free_address.rs      ──► Exact integer hyperbolic addresses: reduced words in a free, cusp-free subgroup of SL(2,Z), checked i128, integer distance key
-  ├── predict/          ──► Prediction operator (feature rt-predict, off until QUALIFIED): conviction law, Q32.31 projection, decode adapter, operator + caps, FlatBuffers receipts, Elle parity; not wired yet
+  ├── predict/          ──► Prediction operator (feature rt-predict, off until QUALIFIED): conviction law, Q32.31 projection, decode adapter, operator + caps, FlatBuffers receipts, Elle parity, ts-rs display types; not wired yet
   └── store/               ──► Persistent KV tier (SurrealDB + FlatBuffers schema/kv_blob.fbs + SQLite receipts)
   │
   ▼  C ABI v3 (rt_abi.h / src/rt/abi.rs — typed structs only, zero JSON in C++)
@@ -218,3 +218,19 @@ P-C7 (receipts):
 Mutation checks: eight mutations, all caught. They are: the L2 floor removed, the cap allowed above base, release keeping state, a skip resetting state, invalid counts misreported, a receipt field dropped, the log ignoring digests, and caps computed from f64 kappa.
 
 Not built: live Elle D1 replay (P-E2), the `src/rt/gate` automaton port, ts-rs bindings, and wiring into the scheduler.
+
+## Prediction operator, step 4: TypeScript display types (COMPONENT-TESTED, 2026-12-08; TS 7.1 on RC only)
+
+`src/rt/predict/bindings.rs` (Cargo feature `ts-bindings`, dev-only; `ts-rs = "=12.0.1"`) generates TypeScript declarations for `Status`, `SkipReason`, `Direction`, `Bases`, `DefTags`, `ConvState`, `Reading`, `ObservationReceipt` and `ElleParityRecord` into `bindings/prediction-operator/`. Those files are committed.
+
+Logic stays in Rust. These are display types, not a storage format; receipts are stored as FlatBuffers. Following design section 11:
+- every 64-bit id, observation count and Q32.31 raw value is a decimal string, because JavaScript numbers lose integers above 2^53;
+- f64 report values are numbers;
+- keys and digests are lowercase hex;
+- enums are string unions.
+
+`cargo test --features ts-bindings export_bindings` fails if the committed files differ from what the Rust types generate. `RT_TS_BINDINGS_UPDATE=1` rewrites them.
+
+`scripts/predict/check_bindings.sh <tsc>...` type-checks the bindings under `--strict`. `consumer.ts` uses every type and must compile; `must_fail.ts` must be rejected. Verified 2026-12-08: TypeScript 7.1.1-rc, 5.8.3 (Elle's range) and 5.0.4 (elle-worker's range) each compile the consumer and reject the negative file with 3 errors. TypeScript 7.1 has no final release yet (latest stable 7.0.2), so the 7.1 result is on the release candidate and must be rerun on 7.1 GA.
+
+Gate P-C8: 3 tests pass (bindings current, shapes follow the rules, 64-bit values exact through conversion). Mutation checks, all caught: a field widened to `u64` (would emit `bigint`), a hand-edited committed file, the status union losing its snake_case names.
