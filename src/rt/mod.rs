@@ -121,6 +121,8 @@ pub mod m6_r2_sim;
 pub mod pages;
 pub mod plan;
 pub mod policy;
+#[cfg(feature = "rt-predict")]
+pub mod predict;
 pub mod scheduler;
 #[cfg(feature = "rt-stores")]
 pub mod store;

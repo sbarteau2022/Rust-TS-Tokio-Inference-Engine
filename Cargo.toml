@@ -13,6 +13,8 @@ debug-validation = []
 mtp-phase-timing = []
 # v2/v3 runtime split: C++ rt_* engine (native/rt) + safe Rust wrapper (src/rt/engine.rs).
 rt-engine = []
+# Prediction operator (docs/prediction-operator/DESIGN.md). Off until QUALIFIED.
+rt-predict = []
 # Stores slice 1+: SurrealDB KV tier + Disk FlatBuffers + restart, SQLite receipts (src/rt/store).
 rt-stores = ["rt-engine", "dep:rusqlite"]
 # MLX-backed rt executor (native/rt/rt_mlx_executor.cpp, rt_mlx_model_executor.cpp).
