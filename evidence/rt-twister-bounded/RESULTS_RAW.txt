@@ -1,0 +1,30 @@
+
+## B1 bounded (theta 45 deg, rho 0.02, K ~ U[0.2, 0.99], steps 2000-6000)
+Random lambda +0.000008 ± 0.000010  ln|S| in [+0.74, +1.43]  pass
+Coherent lambda +0.000039 ± 0.000038  ln|S| in [-1.13, +0.95]  pass
+Ar09 lambda +0.000007 ± 0.000010  ln|S| in [+0.72, +1.35]  pass
+
+## B2 bits lost per step: twister median 0.4751, p99 0.5291; GDN median 1.3309, p99 5.8377  pass
+
+## B3 64-step round trip: median rel. error twister 2.742e-15, GDN 3.574e-8 (ratio 13034686.1x)  pass
+
+## B4 retention: mean cosine twister 0.6535, GDN 0.7407 (twister/GDN 0.882)  FAIL
+   age 1: twister 0.7347  GDN 0.8591
+   age 2: twister 0.7093  GDN 0.8129
+   age 3: twister 0.7028  GDN 0.7894
+   age 4: twister 0.6575  GDN 0.7493
+   age 5: twister 0.6523  GDN 0.7259
+   age 6: twister 0.6184  GDN 0.6970
+   age 7: twister 0.5870  GDN 0.6544
+   age 8: twister 0.5658  GDN 0.6379
+
+## B5 cost (CPU f64 reference, reported, not scored): twister 120 ns/step, GDN 72 ns/step, ratio 1.66 (sinks 3.459e0 2.944e0)
+
+B1 true; B2 true; B3 true; B4 false
+VERDICT: NOT PASSED as preregistered
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 232 filtered out; finished in 0.25s
+
+
+
+
