@@ -95,3 +95,37 @@ capture` on the main Mac and is a separate run.
 alternates +45° and −45°, which is period 2, not period 8. The arm runs exactly as described (the
 alternating ±45° sequence), keeps its name for traceability, and stays under D2 unchanged. No rule,
 threshold or arm is otherwise changed.
+
+**A2 (2026-12-08, preregistered before the A2 code was written or run).** Owner framing (continuity
+`d13ck`): under homogeneous isotropic suppression, forward iteration is forced and the harmonic
+lift fluctuates within an optimal band without collapsing. The rules below were drafted after a
+scratch run (`/tmp/tw/leak.rs`) showed the pattern, so A2 uses **fresh seeds 101–108** and **new
+angle and ρ values** that the scratch run did not use. The v1.0.0 rules and verdict are unchanged.
+
+Suppression: after each §4.4 step, `S ← (1 − ρ) S` (a scalar on the whole state). ρ = 0 reproduces
+v1.0.0 bit for bit; the A1 report is rerun unchanged as a check.
+
+Definitions:
+- `Λ(θ) = E_K[½ ln(1 − 2K cos θ + K²)]` with K ~ U[0.2, 0.8], computed by 10,000-point midpoint
+  quadrature. It is the mean log gain along a fixed key.
+- "zero" as in section 3.
+
+Rules:
+- **P1 leak law.** Arms: golden/random, golden-increment 137.5°/random, 72°/coherent, cyc_out/ar09.
+  ρ ∈ {0.003, 0.007, 0.015, 0.03, 0.06}. λ₀ is measured on the same seeds with ρ = 0. Prediction:
+  `λ_ρ = max(0, λ₀ + ln(1 − ρ))`. Scored only where |λ₀ + ln(1 − ρ)| > 0.002, i.e. away from the
+  transition. Pass: |λ_ρ − pred| ≤ max(3·SE, 0.10·pred) + 2e-5 when pred > 0; λ_ρ zero when
+  pred = 0.
+- **P2 bounded and alive.** ρ = 0.02; fixed angles {10°, 25°, 40°, 55°, 65°}; keys random,
+  coherent, ar09. Pass: λ zero, and for every seed ln‖S‖ stays inside [−10, +10] over steps
+  2000–6000 (never diverges, never decays toward zero).
+- **P3 amplitude rises toward the edge.** Same arms as P2, coherent keys. With
+  m(θ) = median ln‖S‖ over steps 2000–6000, averaged over seeds, the prediction is that m is
+  strictly increasing over 10° < 25° < 40° < 55° < 65°.
+- **P4 refined edge (no suppression).** Coherent key; fixed θ ∈ {71°, 72°, 73°, 74°, 77°}.
+  Prediction: `λ ≈ max(0, Λ(θ))`. Scored only where |Λ| > 0.002. Pass: λ zero when Λ < −0.002;
+  when Λ > 0.002, λ not zero and |λ − Λ| ≤ 0.25·Λ + 3·SE. Random keys are reported, not scored.
+
+Verdict: the owner framing is **SUPPORTED in the conditional form** (suppression beats λ₀ and the
+rotation stays in the band) if P1, P2 and P3 pass. P4 is scored separately as the refined edge
+criterion. Any failure is reported as it stands.
