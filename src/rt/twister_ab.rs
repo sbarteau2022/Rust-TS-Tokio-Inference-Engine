@@ -270,3 +270,186 @@ fn twister_ab_report() {
               D2 all zero: {d2_all_zero}; D2 any positive: {d2_any_positive}; D3 holds: {d3}");
     println!("VERDICT: {verdict}");
 }
+
+// ---------- Amendment A2: homogeneous isotropic suppression ----------
+
+const A2_SEEDS: std::ops::RangeInclusive<u64> = 101..=108;
+
+/// Per-seed statistics over steps 2000..6000.
+#[derive(Clone, Copy, Debug)]
+struct RunStats {
+    lambda: f64,
+    min_ln: f64,
+    max_ln: f64,
+    median_ln: f64,
+}
+
+/// Same as `lambda`, plus `S <- (1 - rho) S` after every step. For rho = 0 the suppression is
+/// skipped, so the arithmetic is identical to `lambda` (checked by `a2_rho_zero_reproduces_v1`).
+fn run_suppressed(angles: &[f64], keys: Keys, seed: u64, rho: f64) -> RunStats {
+    let mut r = Mix(seed);
+    let mut s: Mat = [[0.0; D]; D];
+    let mut log_scale = 0.0f64;
+    let k0 = unit_vec(std::array::from_fn(|_| r.normal()));
+    let mut k = k0;
+    let mut window = Vec::with_capacity(4001);
+    for (idx, &th) in angles.iter().enumerate() {
+        let t = idx + 1;
+        k = match keys {
+            Keys::Random => unit_vec(std::array::from_fn(|_| r.normal())),
+            Keys::Coherent => k0,
+            Keys::Ar09 => {
+                let xi: [f64; D] = std::array::from_fn(|_| r.normal());
+                unit_vec(std::array::from_fn(|i| 0.9 * k[i] + 0.436 * xi[i]))
+            }
+        };
+        let scale = (-log_scale).exp();
+        let v: [f64; D] = std::array::from_fn(|_| r.normal() * 0.3 * scale);
+        let b = 0.2 + 0.6 * r.unit();
+        step(&mut s, th, &k, &v, b);
+        if rho != 0.0 {
+            for c in s.iter_mut() {
+                for x in c.iter_mut() {
+                    *x *= 1.0 - rho;
+                }
+            }
+        }
+        let f = fro(&s);
+        if f > 1e100 || (f > 0.0 && f < 1e-100) {
+            for c in s.iter_mut() {
+                for x in c.iter_mut() {
+                    *x /= f;
+                }
+            }
+            log_scale += f.ln();
+        }
+        if t >= 2000 {
+            window.push(log_scale + fro(&s).max(1e-300).ln());
+        }
+    }
+    let lambda = (window[window.len() - 1] - window[0]) / 4000.0;
+    let mut sorted = window.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    RunStats {
+        lambda,
+        min_ln: sorted[0],
+        max_ln: sorted[sorted.len() - 1],
+        median_ln: sorted[sorted.len() / 2],
+    }
+}
+
+fn est_of(xs: &[f64]) -> Est {
+    let n = xs.len() as f64;
+    let mean = xs.iter().sum::<f64>() / n;
+    let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    Est { mean, se: (var / n).sqrt() }
+}
+
+/// Lambda(theta) = E_K[0.5 ln(1 - 2K cos theta + K^2)], K ~ U[0.2, 0.8], midpoint quadrature.
+fn mean_log_gain(th: f64) -> f64 {
+    const N: usize = 10_000;
+    (0..N)
+        .map(|i| {
+            let k = 0.2 + 0.6 * (i as f64 + 0.5) / N as f64;
+            0.5 * (1.0 - 2.0 * k * th.cos() + k * k).ln()
+        })
+        .sum::<f64>()
+        / N as f64
+}
+
+#[test]
+fn a2_rho_zero_reproduces_v1_bitwise() {
+    for (sched, keys) in [("golden", Keys::Random), ("cyc_out", Keys::Ar09)] {
+        for seed in [1u64, 2] {
+            let a = schedule(sched);
+            assert_eq!(run_suppressed(&a, keys, seed, 0.0).lambda.to_bits(), lambda(&a, keys, seed, 1.0).to_bits());
+        }
+    }
+}
+
+#[test]
+#[ignore = "report: run with --release -- --ignored --nocapture"]
+fn twister_ab_a2_report() {
+    let fmt = |e: &Est| format!("{:+.5} ± {:.5}{}", e.mean, e.se, if e.zero() { " (zero)" } else { "" });
+    let stats = |sched: &str, keys: Keys, rho: f64| -> Vec<RunStats> {
+        let a = schedule(sched);
+        A2_SEEDS.map(|s| run_suppressed(&a, keys, s, rho)).collect()
+    };
+    let lam = |v: &[RunStats]| est_of(&v.iter().map(|r| r.lambda).collect::<Vec<_>>());
+
+    println!("## P1 leak law: lambda_rho vs max(0, lambda0 + ln(1 - rho)), seeds 101-108");
+    let mut p1 = true;
+    let golden_inc = format!("{}", (2.0 * PI / (((1.0 + 5f64.sqrt()) / 2.0).powi(2))).to_degrees());
+    for (name, sched, keys) in [("golden/random", "golden", Keys::Random),
+                                ("golden-inc/random", golden_inc.as_str(), Keys::Random),
+                                ("72deg/coherent", "72", Keys::Coherent),
+                                ("cyc_out/ar09", "cyc_out", Keys::Ar09)] {
+        let l0 = lam(&stats(sched, keys, 0.0));
+        println!("{name:<18} lambda0 {}", fmt(&l0));
+        for rho in [0.003, 0.007, 0.015, 0.03, 0.06] {
+            let l = lam(&stats(sched, keys, rho));
+            let raw = l0.mean + (1.0f64 - rho).ln();
+            let pred = raw.max(0.0);
+            let scored = raw.abs() > 0.002;
+            let ok = if pred > 0.0 {
+                (l.mean - pred).abs() <= (3.0 * l.se).max(0.10 * pred) + 2e-5
+            } else {
+                l.zero()
+            };
+            if scored {
+                p1 &= ok;
+            }
+            println!("    rho {rho:<5} lambda {}  pred {pred:+.5}  {}", fmt(&l),
+                     if !scored { "(near transition, not scored)" } else if ok { "pass" } else { "FAIL" });
+        }
+    }
+
+    println!("\n## P2 bounded and alive (rho = 0.02): lambda zero and ln|S| within [-10, 10] for every seed");
+    let mut p2 = true;
+    let mut medians = Vec::new();
+    for th in ["10", "25", "40", "55", "65"] {
+        for keys in KEYS {
+            let v = stats(th, keys, 0.02);
+            let l = lam(&v);
+            let lo = v.iter().map(|r| r.min_ln).fold(f64::MAX, f64::min);
+            let hi = v.iter().map(|r| r.max_ln).fold(f64::MIN, f64::max);
+            let ok = l.zero() && lo > -10.0 && hi < 10.0;
+            p2 &= ok;
+            if keys == Keys::Coherent {
+                medians.push((th, v.iter().map(|r| r.median_ln).sum::<f64>() / v.len() as f64));
+            }
+            println!("{th:>3} deg {keys:<9?} lambda {}  ln|S| in [{lo:+.2}, {hi:+.2}]  {}", fmt(&l), if ok { "pass" } else { "FAIL" });
+        }
+    }
+
+    println!("\n## P3 amplitude rises toward the edge (coherent, rho = 0.02): mean median ln|S|");
+    let p3 = medians.windows(2).all(|w| w[1].1 > w[0].1);
+    for (th, m) in &medians {
+        println!("{th:>3} deg  m = {m:+.4}");
+    }
+    println!("strictly increasing: {p3}");
+
+    println!("\n## P4 refined edge (no suppression, coherent key): lambda vs max(0, Lambda(theta))");
+    let mut p4 = true;
+    for th in ["71", "72", "73", "74", "77"] {
+        let big_l = mean_log_gain(th.parse::<f64>().unwrap().to_radians());
+        let coh = lam(&stats(th, Keys::Coherent, 0.0));
+        let rnd = lam(&stats(th, Keys::Random, 0.0));
+        let scored = big_l.abs() > 0.002;
+        let ok = if big_l < -0.002 {
+            coh.zero()
+        } else {
+            !coh.zero() && (coh.mean - big_l).abs() <= 0.25 * big_l + 3.0 * coh.se
+        };
+        if scored {
+            p4 &= ok;
+        }
+        println!("{th:>3} deg  Lambda {big_l:+.5}  coherent {}  random {} (reported)  {}", fmt(&coh), fmt(&rnd),
+                 if !scored { "(|Lambda| <= 0.002, not scored)" } else if ok { "pass" } else { "FAIL" });
+    }
+
+    println!("\nP1 {p1}; P2 {p2}; P3 {p3}; P4 {p4}");
+    println!("A2 VERDICT (owner framing, conditional form): {}",
+             if p1 && p2 && p3 { "SUPPORTED" } else { "NOT SUPPORTED as preregistered" });
+    println!("P4 refined edge criterion: {}", if p4 { "SUPPORTED" } else { "NOT SUPPORTED" });
+}

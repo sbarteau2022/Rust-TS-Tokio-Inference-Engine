@@ -66,3 +66,38 @@ Both are post-hoc and need preregistered tests on new angles (71°–74°) and f
 
 Synthetic keys and values, d = 16, f64, §4.4 as written. No real GDN captures (lost; recapture on
 the main Mac). No claim about model quality.
+
+# Amendment A2: homogeneous isotropic suppression (2026-12-08)
+
+Preregistered at `bf7198c`, before the A2 code. Fresh seeds 101–108, and angle and ρ values not
+used in the scratch run. Raw output: `RESULTS_A2_RAW.txt`.
+Run: `cargo test --release twister_ab_a2_report -- --ignored --nocapture`, 2.2 s.
+Integrity checks: the always-on test `a2_rho_zero_reproduces_v1_bitwise` passes, and the v1 report
+rerun is byte-identical apart from timing.
+
+## Verdict: owner framing SUPPORTED in its conditional form; refined edge criterion SUPPORTED
+
+| rule | outcome | key numbers |
+|---|---|---|
+| P1 leak law `λ_ρ = max(0, λ₀ + ln(1 − ρ))` | **pass** (every scored case) | golden-inc ρ = 0.015: 0.01442 vs 0.01442; golden ρ = 0.003: 0.00491 vs 0.00491 |
+| P2 bounded and alive, ρ = 0.02 | **pass** 15/15 | λ zero in every arm; ln‖S‖ ∈ [−1.45, +1.30] over all seeds |
+| P3 amplitude rises toward the edge | **pass** | m = −0.358, −0.299, −0.177, +0.054, +0.355 (10°→65°) |
+| P4 `λ ≈ max(0, Λ(θ))`, coherent key | **pass** | 77°: Λ +0.02467, λ +0.02471; 71–73°: Λ < 0, λ zero; 74° Λ +0.00056, not scored, λ +0.00066 |
+
+**Weakness, stated:** the P1 arm 72°/coherent never grew (λ₀ zero), so it tested the leak law only
+trivially. P4 explains why: Λ(72°) = −0.016 < 0. The other three P1 arms carry the test.
+
+## What this establishes (synthetic, COMPONENT-TESTED)
+
+1. **Isotropic suppression subtracts exactly −ln(1 − ρ) from the growth rate.** The twister is
+   bounded if and only if ρ > 1 − e^{−λ₀}, to measurement precision.
+2. **When it is bounded, it is alive.** The state fluctuates in a finite range, never diverging and
+   never collapsing to zero. That is a damped, driven resonator.
+3. **Sustained amplitude peaks just inside the edge,** which is the owner's "optimal band".
+4. **The edge of net growth is where the mean log gain `Λ(θ)` crosses zero** (≈ 73.9° for
+   K ~ U[0.2, 0.8]). It is not where a single step can first amplify (66.4°). For a fixed key
+   direction, Λ predicts the growth rate quantitatively.
+5. **Cost:** with ρ > 0, backward iteration amplifies by (1 − ρ)^{−1} per step. Each step stays
+   invertible, but long-horizon reversibility is lost, so forward iteration is forced.
+
+Limits as in v1: synthetic inputs, d = 16, f64. Real GDN captures still need the main Mac.
