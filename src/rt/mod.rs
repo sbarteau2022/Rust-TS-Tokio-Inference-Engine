@@ -124,6 +124,8 @@ pub mod policy;
 #[cfg(feature = "rt-predict")]
 pub mod predict;
 pub mod scheduler;
+#[cfg(test)]
+mod twister_ab;
 #[cfg(feature = "rt-stores")]
 pub mod store;
 

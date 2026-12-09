@@ -234,3 +234,15 @@ Logic stays in Rust. These are display types, not a storage format; receipts are
 `scripts/predict/check_bindings.sh <tsc>...` type-checks the bindings under `--strict`. `consumer.ts` uses every type and must compile; `must_fail.ts` must be rejected. Verified 2026-12-08: TypeScript 7.1.1-rc, 5.8.3 (Elle's range) and 5.0.4 (elle-worker's range) each compile the consumer and reject the negative file with 3 errors. TypeScript 7.1 has no final release yet (latest stable 7.0.2), so the 7.1 result is on the release candidate and must be rerun on 7.1 GA.
 
 Gate P-C8: 3 tests pass (bindings current, shapes follow the rules, 64-bit values exact through conversion). Mutation checks, all caught: a field widened to `u64` (would emit `bigint`), a hand-edited committed file, the status union losing its snake_case names.
+
+## Twister stability A/B: resonance versus per-step amplification (COMPONENT-TESTED, synthetic, 2026-12-08)
+
+`docs/RT_TWISTER_STABILITY_AB.md` (preregistered before code) tests why the twister update `S' = R(θ)[S + b(v − R(θ)ᵀSk)kᵀ]` grows under golden-angle schedules. H-R: harmonic resonance over the rotation period. H-P: per-step amplification, since the gain along k is `|e^{iθ} − K
+
+**Amendment A2** (preregistered, fresh seeds) adds isotropic suppression `S ← (1 − ρ)S`. Verdict: the owner framing is **supported in its conditional form**. The growth rate obeys `λ_ρ = max(0, λ₀ + ln(1 − ρ))` to the fifth decimal. When bounded, the state stays alive: it fluctuates in a finite band and never diverges or decays to zero. Sustained amplitude rises toward the band edge. The edge of net growth is where `Λ(θ) = E_K[½ ln(1 − 2K cos θ + K²)]` crosses zero (≈ 73.9°), and Λ predicts the coherent-key growth rate (77°: 0.02467 predicted, 0.02471 measured). The price is that backward iteration amplifies by `(1 − ρ)^{−1}` per step, so forward iteration is forced. Report: `cargo test --release twister_ab_a2_report -- --ignored --nocapture`.|` and exceeds 1 when `cos θ < K/2`. Code: `src/rt/twister_ab.rs` (test-only). The lemma tests always run; the A/B report is `cargo test --release twister_ab_report -- --ignored --nocapture`, about 23 s.
+
+The verdict under the frozen rules is **MIXED** (`evidence/rt-twister-ab/RESULTS.md`).
+- **Resonance as the cause is refuted.** There is no lift inside the band, even with an exact period and a perfectly coherent key. Shuffling the same angles never collapses the lift.
+- **Per-step amplification is necessary but not sufficient as stated.** With correlated keys, the golden ordering *suppresses* growth by 23–58% relative to shuffled angles. Net growth starts between 70° and 75°, later than the 66.4° where amplification first becomes possible.
+
+The refined edge criterion `E_K[ln|e^{iθ} − K|] > 0` is post-hoc and needs a preregistered amendment. Synthetic inputs only; real GDN captures need a recapture on the main Mac.

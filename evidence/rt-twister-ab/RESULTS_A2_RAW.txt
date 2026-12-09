@@ -1,0 +1,68 @@
+
+## P1 leak law: lambda_rho vs max(0, lambda0 + ln(1 - rho)), seeds 101-108
+golden/random      lambda0 +0.00791 ± 0.00014
+    rho 0.003 lambda +0.00491 ± 0.00014  pred +0.00491  pass
+    rho 0.007 lambda +0.00094 ± 0.00013  pred +0.00089  (near transition, not scored)
+    rho 0.015 lambda +0.00002 ± 0.00001 (zero)  pred +0.00000  pass
+    rho 0.03  lambda +0.00002 ± 0.00001 (zero)  pred +0.00000  pass
+    rho 0.06  lambda +0.00001 ± 0.00001 (zero)  pred +0.00000  pass
+golden-inc/random  lambda0 +0.02953 ± 0.00012
+    rho 0.003 lambda +0.02652 ± 0.00012  pred +0.02652  pass
+    rho 0.007 lambda +0.02250 ± 0.00012  pred +0.02250  pass
+    rho 0.015 lambda +0.01442 ± 0.00012  pred +0.01442  pass
+    rho 0.03  lambda -0.00008 ± 0.00008 (zero)  pred +0.00000  (near transition, not scored)
+    rho 0.06  lambda +0.00002 ± 0.00001 (zero)  pred +0.00000  pass
+72deg/coherent     lambda0 -0.00004 ± 0.00004 (zero)
+    rho 0.003 lambda -0.00004 ± 0.00003 (zero)  pred +0.00000  pass
+    rho 0.007 lambda -0.00003 ± 0.00003 (zero)  pred +0.00000  pass
+    rho 0.015 lambda -0.00002 ± 0.00002 (zero)  pred +0.00000  pass
+    rho 0.03  lambda -0.00002 ± 0.00002 (zero)  pred +0.00000  pass
+    rho 0.06  lambda -0.00002 ± 0.00003 (zero)  pred +0.00000  pass
+cyc_out/ar09       lambda0 +0.00072 ± 0.00012
+    rho 0.003 lambda -0.00001 ± 0.00002 (zero)  pred +0.00000  pass
+    rho 0.007 lambda -0.00001 ± 0.00001 (zero)  pred +0.00000  pass
+    rho 0.015 lambda -0.00001 ± 0.00001 (zero)  pred +0.00000  pass
+    rho 0.03  lambda -0.00001 ± 0.00001 (zero)  pred +0.00000  pass
+    rho 0.06  lambda -0.00001 ± 0.00002 (zero)  pred +0.00000  pass
+
+## P2 bounded and alive (rho = 0.02): lambda zero and ln|S| within [-10, 10] for every seed
+ 10 deg Random lambda +0.00001 ± 0.00001 (zero)  ln|S| in [+0.45, +1.04]  pass
+ 10 deg Coherent lambda -0.00003 ± 0.00003 (zero)  ln|S| in [-1.45, +0.39]  pass
+ 10 deg Ar09 lambda +0.00001 ± 0.00001 (zero)  ln|S| in [+0.45, +1.02]  pass
+ 25 deg Random lambda -0.00000 ± 0.00001 (zero)  ln|S| in [+0.47, +1.08]  pass
+ 25 deg Coherent lambda -0.00004 ± 0.00003 (zero)  ln|S| in [-1.44, +0.45]  pass
+ 25 deg Ar09 lambda +0.00001 ± 0.00001 (zero)  ln|S| in [+0.50, +1.06]  pass
+ 40 deg Random lambda +0.00000 ± 0.00001 (zero)  ln|S| in [+0.58, +1.12]  pass
+ 40 deg Coherent lambda -0.00004 ± 0.00003 (zero)  ln|S| in [-1.21, +0.57]  pass
+ 40 deg Ar09 lambda +0.00000 ± 0.00001 (zero)  ln|S| in [+0.51, +1.11]  pass
+ 55 deg Random lambda -0.00000 ± 0.00001 (zero)  ln|S| in [+0.68, +1.21]  pass
+ 55 deg Coherent lambda -0.00003 ± 0.00002 (zero)  ln|S| in [-1.01, +0.79]  pass
+ 55 deg Ar09 lambda -0.00000 ± 0.00001 (zero)  ln|S| in [+0.63, +1.18]  pass
+ 65 deg Random lambda +0.00000 ± 0.00001 (zero)  ln|S| in [+0.75, +1.30]  pass
+ 65 deg Coherent lambda -0.00002 ± 0.00002 (zero)  ln|S| in [-0.73, +1.06]  pass
+ 65 deg Ar09 lambda +0.00000 ± 0.00001 (zero)  ln|S| in [+0.74, +1.30]  pass
+
+## P3 amplitude rises toward the edge (coherent, rho = 0.02): mean median ln|S|
+ 10 deg  m = -0.3584
+ 25 deg  m = -0.2993
+ 40 deg  m = -0.1770
+ 55 deg  m = +0.0538
+ 65 deg  m = +0.3551
+strictly increasing: true
+
+## P4 refined edge (no suppression, coherent key): lambda vs max(0, Lambda(theta))
+ 71 deg  Lambda -0.02447  coherent -0.00002 ± 0.00003 (zero)  random +0.00001 ± 0.00001 (zero) (reported)  pass
+ 72 deg  Lambda -0.01602  coherent -0.00004 ± 0.00004 (zero)  random +0.00001 ± 0.00001 (zero) (reported)  pass
+ 73 deg  Lambda -0.00768  coherent -0.00003 ± 0.00004 (zero)  random +0.00003 ± 0.00001 (zero) (reported)  pass
+ 74 deg  Lambda +0.00056  coherent +0.00066 ± 0.00015  random +0.00021 ± 0.00001 (reported)  (|Lambda| <= 0.002, not scored)
+ 77 deg  Lambda +0.02467  coherent +0.02471 ± 0.00016  random +0.00170 ± 0.00002 (reported)  pass
+
+P1 true; P2 true; P3 true; P4 true
+A2 VERDICT (owner framing, conditional form): SUPPORTED
+P4 refined edge criterion: SUPPORTED
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 228 filtered out; finished in 2.14s
+
+
+
+
