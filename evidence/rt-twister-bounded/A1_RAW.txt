@@ -1,0 +1,49 @@
+
+## A1-RET retention ratio twister/GDN; lower bound = 2.5th pct of seed-cluster bootstrap (16 seeds x 64 trials)
+theta   20 R_lo W  16: twister 0.6773 GDN 0.6841 ratio 0.9901 lower 0.9858  pass
+theta   20 R_lo W  64: twister 0.6439 GDN 0.6530 ratio 0.9862 lower 0.9796  pass
+theta   20 R_lo W 200: twister 0.6457 GDN 0.6544 ratio 0.9867 lower 0.9804  pass
+theta   20 R_hi W  16: twister 0.7431 GDN 0.7563 ratio 0.9826 lower 0.9787  pass
+theta   20 R_hi W  64: twister 0.7290 GDN 0.7444 ratio 0.9793 lower 0.9742  pass
+theta   20 R_hi W 200: twister 0.7287 GDN 0.7459 ratio 0.9769 lower 0.9719  pass
+theta   30 R_lo W  16: twister 0.6703 GDN 0.6841 ratio 0.9798 lower 0.9729  pass
+theta   30 R_lo W  64: twister 0.6358 GDN 0.6530 ratio 0.9737 lower 0.9653  pass
+theta   30 R_lo W 200: twister 0.6315 GDN 0.6544 ratio 0.9650 lower 0.9592  pass
+theta   30 R_hi W  16: twister 0.7261 GDN 0.7563 ratio 0.9601 lower 0.9549  pass
+theta   30 R_hi W  64: twister 0.7092 GDN 0.7444 ratio 0.9527 lower 0.9458  pass
+theta   30 R_hi W 200: twister 0.7051 GDN 0.7459 ratio 0.9453 lower 0.9410  pass
+theta   45 R_lo W  16: twister 0.6554 GDN 0.6841 ratio 0.9580 lower 0.9528  pass
+theta   45 R_lo W  64: twister 0.6149 GDN 0.6530 ratio 0.9417 lower 0.9357  pass
+theta   45 R_lo W 200: twister 0.6105 GDN 0.6544 ratio 0.9329 lower 0.9262  pass
+theta   45 R_hi W  16: twister 0.6919 GDN 0.7563 ratio 0.9149 lower 0.9107  pass
+theta   45 R_hi W  64: twister 0.6635 GDN 0.7444 ratio 0.8913 lower 0.8864  FAIL
+theta   45 R_hi W 200: twister 0.6584 GDN 0.7459 ratio 0.8827 lower 0.8771  FAIL
+theta* = 30 deg (margin sin = 0.500)
+
+## A1-INV 64-step round trip at theta* = 30 deg
+R_lo: twister median 2.346e-15  GDN median 1.297e-15  twister/GDN 1.81  pass
+R_hi: twister median 1.250e-14  GDN median 1.784e-8  twister/GDN 0.00  (reported)
+
+## Reported: bits lost per step (median, p99) and worst case over K in [0, 1)
+theta   20 R_lo: twister 0.447 / 0.864  GDN 0.491 / 1.016
+theta   20 R_hi: twister 1.072 / 1.577  GDN 1.334 / 5.832
+theta   20 worst case: twister 1.577 bits (bounded); GDN unbounded as K -> 1
+theta   30 R_lo: twister 0.399 / 0.714  GDN 0.493 / 1.016
+theta   30 R_hi: twister 0.844 / 1.029  GDN 1.337 / 5.789
+theta   30 worst case: twister 1.029 bits (bounded); GDN unbounded as K -> 1
+theta   45 R_lo: twister 0.301 / 0.467  GDN 0.495 / 1.017
+theta   45 R_hi: twister 0.475 / 0.529  GDN 1.332 / 5.796
+theta   45 worst case: twister 0.529 bits (bounded); GDN unbounded as K -> 1
+
+## Reported: readout decomposition at W = 200, R_hi (shares of total readout, normalised by |r_total|)
+theta   20:  twister [ own +0.737/0.002 old along key -0.004/0.138 old rest -0.001/0.043 other writes -0.007/0.249 ]  GDN [ own +0.761/0.000 old along key -0.008/0.115 old rest -0.003/0.043 other writes -0.015/0.258 ]
+theta   30:  twister [ own +0.718/0.004 old along key -0.007/0.173 old rest -0.003/0.047 other writes -0.006/0.246 ]  GDN [ own +0.761/0.000 old along key -0.008/0.115 old rest -0.003/0.043 other writes -0.015/0.258 ]
+theta   45:  twister [ own +0.671/0.007 old along key -0.014/0.252 old rest -0.001/0.056 other writes -0.005/0.226 ]  GDN [ own +0.761/0.000 old along key -0.008/0.115 old rest -0.003/0.043 other writes -0.015/0.258 ]
+
+VERDICT (A1): PASS: the bounded twister keeps retention within 10% of GDN (CI lower bound) across load and strength at theta*, and is not worse at round trip
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 234 filtered out; finished in 1.53s
+
+
+
+

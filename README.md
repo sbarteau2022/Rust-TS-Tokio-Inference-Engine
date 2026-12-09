@@ -258,3 +258,10 @@ Gates: `cargo test rt::twister` (always-on: exact inverse, leak refusal, angle c
 - **Retention: FAILED.** Recall cosine is 0.882 of GDN's at matched decay, against the ≥ 0.9 gate (B4). The verdict is **not passed as preregistered**.
 
 Trading margin for recall with a smaller θ needs a dated amendment.
+
+**Bounded twister, Amendment A1 (PASSED, 2026-12-08).** A1 was preregistered after an adversarial audit (`evidence/rt-twister-bounded/AUDIT.md`) and runs on fresh seeds: `cargo test --release twister_a1_report -- --ignored --nocapture`. It passed at **θ\* = 30°** (invertibility margin sin θ = 0.5).
+- **Recall:** retention stays within 6% of GDN on the bootstrap lower bound (≥ 0.941) across light to saturated load and weak to strong writes.
+- **Reversibility:** the 64-step round trip matches GDN at machine precision where GDN is well conditioned, and stays exact where GDN degenerates.
+- **Information loss:** at most 1.03 bits per step for any K, while GDN is unbounded as K → 1.
+
+The 45° v1.0.0 failure reproduces on fresh seeds and stays recorded. An always-on test checks that each step is a contraction with norm 1 − ρ. Results: `evidence/rt-twister-bounded/RESULTS.md`.

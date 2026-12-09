@@ -128,4 +128,6 @@ impl BoundedTwister {
 }
 
 #[cfg(test)]
+mod a1_tests;
+#[cfg(test)]
 mod tests;
