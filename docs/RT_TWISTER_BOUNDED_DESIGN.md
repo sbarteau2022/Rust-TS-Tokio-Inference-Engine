@@ -71,4 +71,55 @@ needs training. No Metal-kernel claim. Real GDN captures (main Mac) are a separa
 
 # 5. Amendments
 
-None.
+## A1 (2026-12-08): fair retest after the adversarial audit
+
+Preregistered before any A1 code was written or run. The v1.0.0 run stays recorded with its verdict
+**NOT PASSED** (B4 0.882 against 0.9; `evidence/rt-twister-bounded/RESULTS.md`). A1 is a new test,
+not a re-scoring of v1.0.0. It follows the audit (`evidence/rt-twister-bounded/AUDIT.md`), which
+found:
+- the B4 shortfall is real (95% CI about [0.874, 0.890]) and depends on load;
+- 92% of it is old content left along the written key (an incomplete erase), which is the same
+  property behind B2's pass;
+- B1 holds by construction;
+- B3's 1.2e7× advantage comes mostly from K near 1.
+
+The audit's informational θ sweep (ratio 0.994 at 10°, 0.979 at 20°, 0.953 at 30°) motivated the
+angles below. Those numbers came from the audit's seeds, so A1 uses fresh ones.
+
+**Frozen A1 parameters.** d = 16; ρ = 0.02; GDN α = 0.98; unit random keys; v ~ N(0, 0.3²).
+- θ ∈ {20°, 30°, 45°}.
+- Load: warm-up W ∈ {16, 64, 200} steps.
+- Write strength: R_lo with b ~ U[0.05, 0.5]; R_hi with b ~ U[0.2, 0.99].
+- Fresh seeds 301–316 (16 seeds); 64 trials per seed per cell.
+
+The retention procedure is as B4: warm-up, then 8 writes, read back at ages 1..8, twister readout
+`R(θ)^{−a} S k`, cosine to v.
+
+**Gates.**
+- **A1-RET (retention, CI-bounded).** In each (θ, W, R) cell, the ratio is the twister's mean
+  cosine over GDN's mean cosine across all trials and ages. Its lower bound L is the 2.5th percentile
+  of a seed-cluster bootstrap: 10,000 resamples of the 16 seeds with replacement, splitmix64 seeded
+  0xA1B0. A cell passes if L ≥ 0.9.
+- **θ\* rule.** θ\* is the largest θ in {20°, 30°, 45°} that passes A1-RET in all six (W, R)
+  cells. A larger θ is preferred because the invertibility margin sin θ is larger.
+- **A1-INV (fair round trip).** At θ\*, run a 64-step round trip as B3 over R_lo, the range where
+  neither arm degenerates. It passes if the twister's median relative error is ≤ 10× GDN's, i.e. not
+  materially worse. The R_hi ratio is reported, not scored.
+- **A1-B (always-on).** For θ ∈ {20°, 30°, 45°} and K ∈ [0.05, 0.99], the step's largest
+  singular value is (1 − ρ)·max(1, |e^{iθ} − K|) = 1 − ρ, so the step is a contraction and B1
+  holds by construction. Checked on a K grid against the formula.
+
+**Reported, not scored.**
+- Bits lost per step (median, p99) for each θ and range, stated together with retention as two
+  faces of the same erase.
+- Worst-case bits lost over K ∈ [0, 1): twister −log₂((1 − ρ) sin θ) (bounded); GDN unbounded.
+- The decomposition at W = 200, R_hi for each θ: off-v power of the readout split into own write,
+  old content along the target key, other old content, and later writes.
+
+**Verdict.** The bounded twister **passes A1** if θ\* exists and A1-INV passes at θ\*. Otherwise the
+result is reported as it stands: no tested angle keeps retention within 10% of GDN across load and
+strength. Each cell is reported either way.
+
+**Execution note.** The laptop is offline, so the first A1 run is a standalone `rustc --test` build
+of std-only code (the same reference operator) in the cloud. Before merge, the in-crate
+`cargo test` run must reproduce the same numbers bit for bit; the A1 code is deterministic.
