@@ -246,3 +246,22 @@ The verdict under the frozen rules is **MIXED** (`evidence/rt-twister-ab/RESULTS
 - **Per-step amplification is necessary but not sufficient as stated.** With correlated keys, the golden ordering *suppresses* growth by 23–58% relative to shuffled angles. Net growth starts between 70° and 75°, later than the 66.4° where amplification first becomes possible.
 
 The refined edge criterion `E_K[ln|e^{iθ} − K|] > 0` is post-hoc and needs a preregistered amendment. Synthetic inputs only; real GDN captures need a recapture on the main Mac.
+
+## Bounded twister reference operator (2026-12-08; preregistered gate B4 failed)
+
+`src/rt/twister.rs` is a formula-exact f64 reference (d = 16) of the bounded twister from `docs/RT_TWISTER_BOUNDED_DESIGN.md`, preregistered before code: `S' = (1 − ρ) R(θ)[S + b(v − R(θ)ᵀSk)kᵀ]`. θ is a constant state-transport angle with negative mean log gain (45°); ρ = 0.02 is an isotropic leak; `inverse()` is exact per step. It is not a Metal kernel and not wired.
+
+Gates: `cargo test rt::twister` (always-on: exact inverse, leak refusal, angle check) and `cargo test --release twister_bounded_report -- --ignored --nocapture`. Results are in `evidence/rt-twister-bounded/RESULTS.md`.
+- **Bounded:** yes (B1).
+- **Information loss:** 0.48 bits lost per step against GDN's 1.33, p99 0.53 against 5.84 (B2).
+- **Reversibility:** a 64-step round trip is 1.3e7× more exact than GDN (B3).
+- **Retention: FAILED.** Recall cosine is 0.882 of GDN's at matched decay, against the ≥ 0.9 gate (B4). The verdict is **not passed as preregistered**.
+
+Trading margin for recall with a smaller θ needs a dated amendment.
+
+**Bounded twister, Amendment A1 (PASSED, 2026-12-08).** A1 was preregistered after an adversarial audit (`evidence/rt-twister-bounded/AUDIT.md`) and runs on fresh seeds: `cargo test --release twister_a1_report -- --ignored --nocapture`. It passed at **θ\* = 30°** (invertibility margin sin θ = 0.5).
+- **Recall:** retention stays within 6% of GDN on the bootstrap lower bound (≥ 0.941) across light to saturated load and weak to strong writes.
+- **Reversibility:** the 64-step round trip matches GDN at machine precision where GDN is well conditioned, and stays exact where GDN degenerates.
+- **Information loss:** at most 1.03 bits per step for any K, while GDN is unbounded as K → 1.
+
+The 45° v1.0.0 failure reproduces on fresh seeds and stays recorded. An always-on test checks that each step is a contraction with norm 1 − ρ. Results: `evidence/rt-twister-bounded/RESULTS.md`.
